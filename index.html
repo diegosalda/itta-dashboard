@@ -371,7 +371,7 @@ const DADOS_POR_MODULO={
   horarios:           ['Pituba','Alphaville','Vilas'],
   dias:               ['Pituba','Alphaville','Vilas'],
   bairros:            ['Pituba'],
-  clientes:           ['Pituba'],
+  clientes:           ['Pituba','Alphaville','Vilas'],
   cupons:             ['Pituba'],
   adicionais:         ['Pituba','Alphaville','Vilas'],
   tabela:             ['Pituba','Alphaville','Vilas'],
@@ -388,6 +388,7 @@ let RAW=[],VRAW=[],VCMP=[],VHIST=[],BAIRROS=[],COORDS={},CLIENTES=[],CUPONS=[],I
 let cMode='auto',PAGE='analytics',CHARTS={};
 let VHIST_ALL=[],VHIST_PITUBA=[],UNIDADES_ERRO=[];
 let RAW_ALL=[],SABORES_ERRO=[],ITENS_ALL=[],ITENS_ERRO=[]; // RAW_ALL = sabores de todas as unidades; RAW = só as selecionadas
+let CLIENTES_ALL=[],CLIENTES_ERRO=[]; // CLIENTES_ALL = clientes de todas as unidades; CLIENTES = só as selecionadas
 const MODS_SABORES=['sabores','horarios','dias','tabela','analytics_sabores','financeiro_sabores'];
 let UNIDADES_SEL=lerUnidadesSalvas();
 
@@ -427,12 +428,12 @@ function lerUnidadesSalvas(){
 function salvarUnidades(){try{localStorage.setItem(UNIDADES_KEY,JSON.stringify(UNIDADES_SEL));}catch(e){}}
 function soPituba(){return UNIDADES_SEL.length===1&&UNIDADES_SEL[0]==='Pituba';}
 function incluiPituba(){return UNIDADES_SEL.includes('Pituba');}
-function filtrarVhistUnidades(){const s=new Set(UNIDADES_SEL);VHIST=VHIST_ALL.filter(v=>s.has(v.unidade));RAW=RAW_ALL.filter(d=>s.has(d.unidade));ITENS=ITENS_ALL.filter(d=>s.has(d.unidade));}
+function filtrarVhistUnidades(){const s=new Set(UNIDADES_SEL);VHIST=VHIST_ALL.filter(v=>s.has(v.unidade));RAW=RAW_ALL.filter(d=>s.has(d.unidade));ITENS=ITENS_ALL.filter(d=>s.has(d.unidade));CLIENTES=CLIENTES_ALL.filter(d=>s.has(d.unidade));}
 function avisoParcialHTML(mod){
   if(soPituba())return'';
   const d=DADOS_POR_MODULO[mod]||['Pituba'];
   const faltam=UNIDADES_SEL.filter(u=>!d.includes(u));
-  const errCarga=MODS_SABORES.includes(mod)?{l:SABORES_ERRO,n:'os sabores'}:mod==='adicionais'?{l:ITENS_ERRO,n:'os adicionais'}:{l:[],n:''};
+  const errCarga=MODS_SABORES.includes(mod)?{l:SABORES_ERRO,n:'os sabores'}:mod==='adicionais'?{l:ITENS_ERRO,n:'os adicionais'}:mod==='clientes'?{l:CLIENTES_ERRO,n:'os clientes'}:{l:[],n:''};
   const erro=UNIDADES_SEL.filter(u=>d.includes(u)&&errCarga.l.includes(u));
   if(!faltam.length&&!erro.length)return'';
   const tem=(d.length===1&&d[0]==='Pituba')?'a Pituba':listaUnidadesTxt(d);
@@ -692,6 +693,35 @@ async function load(){
     VHIST_ALL=VHIST_PITUBA.concat(...outrasUn);
     filtrarVhistUnidades();
 
+    // Clientes das outras unidades (Clientes_Raw_<unidade>): mesmo parse/formato da Pituba + campo unidade.
+    // Telefone/Email/Aniversário vêm vazios de propósito nessas abas. Só as unidades que o usuário pode ver;
+    // cada aba com try/catch próprio. Baixa em paralelo com as abas da Pituba abaixo (o await é depois).
+    CLIENTES_ERRO=[];
+    const outrosClientesP=Promise.all([['Alphaville','Clientes_Raw_Alphaville'],['Vilas','Clientes_Raw_Vilas']].filter(([un])=>unidadesPermitidas().includes(un)).map(async([un,aba])=>{
+      console.time(aba);
+      try{
+        const resp=await fetch(BASE+encodeURIComponent(aba));
+        const txt=await resp.text();
+        const js=JSON.parse(txt.replace(/^[^\(]+\(/,'').replace(/\);?$/,''));
+        const lst=[];
+        (js.table.rows||[]).forEach(r=>{
+          if(!r||!r.c)return;
+          let dt='';
+          const dv=r.c[1]?.v||'';
+          if(typeof dv==='string'&&dv.startsWith('Date(')){const p=dv.replace('Date(','').replace(')','').split(',');dt=p[0]+'-'+String(parseInt(p[1])+1).padStart(2,'0')+'-'+String(parseInt(p[2])).padStart(2,'0');}
+          else if(typeof dv==='string')dt=dv.substring(0,10);
+          const st=String(r.c[9]?.v||'');
+          const d={idPedido:String(r.c[0]?.v||''),data:dt,idCliente:String(r.c[2]?.v||''),nome:String(r.c[3]?.v??''),telefone:String(r.c[4]?.v??''),email:String(r.c[5]?.v??''),aniversario:r.c[6]?.v||'',canal:r.c[7]?.v||'',valor:parseFloat(r.c[8]?.v||0)||0,status:st,cancelado:st==='Cancelado',unidade:un};
+          // ignora cabeçalho e linhas inválidas (data fora do formato ou sem ID de pedido/cliente)
+          if(/^\d{4}-\d{2}-\d{2}$/.test(d.data)&&(d.idPedido||d.idCliente))lst.push(d);
+        });
+        if(!lst.length)throw new Error('nenhuma linha válida (aba ausente ou vazia)');
+        console.log(aba+':',lst.length,'registros');
+        return lst;
+      }catch(e){console.log(aba+' err:',e);CLIENTES_ERRO.push(un);return[];}
+      finally{console.timeEnd(aba);}
+    }));
+
     if(carregaPituba){ // abas só da Pituba: Vendas_Raw, Bairros_Raw, CEPs_Coords, Clientes_Raw, Cupons_Raw, Itens_Raw
     // Vendas_Raw
     try{
@@ -752,6 +782,7 @@ async function load(){
     }catch(e){console.log('Coords err:',e);}
 
     // Clientes_Raw
+    console.time('Clientes_Raw (Pituba)');
     try{
       const urlCl=BASE+encodeURIComponent('Clientes_Raw');
       const respCl=await fetch(urlCl);
@@ -767,6 +798,7 @@ async function load(){
       }).filter(d=>d.idPedido||d.idCliente);
       console.log('Clientes_Raw:',CLIENTES.length,'registros');
     }catch(e){console.log('Clientes err:',e);}
+    console.timeEnd('Clientes_Raw (Pituba)');
 
     // Cupons_Raw
     try{
@@ -806,6 +838,8 @@ async function load(){
     } // fim if(carregaPituba) — Vendas_Raw … Itens_Raw
     ITENS.forEach(d=>{d.unidade='Pituba';});
     const ITENS_PITUBA=ITENS;
+    CLIENTES.forEach(d=>{d.unidade='Pituba';});
+    const CLIENTES_PITUBA=CLIENTES;
 
     // Adicionais das outras unidades (Itens_Raw_<unidade>): mesmo parse/formato da Pituba + campo unidade.
     // Só as unidades que o usuário pode ver; cada aba com try/catch próprio.
@@ -835,6 +869,10 @@ async function load(){
       finally{console.timeEnd(aba);}
     }));
     ITENS_ALL=ITENS_PITUBA.concat(...outrosItens);
+    console.time('Clientes outras unidades (espera)');
+    const outrosClientes=await outrosClientesP;
+    console.timeEnd('Clientes outras unidades (espera)');
+    CLIENTES_ALL=CLIENTES_PITUBA.concat(...outrosClientes);
     filtrarVhistUnidades();
 
     const sel=document.getElementById('fSab');
@@ -844,6 +882,7 @@ async function load(){
     if(UNIDADES_ERRO.length){const st=document.getElementById('stxt');st.textContent+=' · ⚠ '+UNIDADES_ERRO.join(', ')+' indisponível';st.title='Falha ao carregar vendas de: '+UNIDADES_ERRO.join(', ');}
     if(SABORES_ERRO.length){const st=document.getElementById('stxt');st.textContent+=' · ⚠ sabores '+SABORES_ERRO.join(', ')+' indisponível';st.title=(st.title?st.title+' · ':'')+'Falha ao carregar sabores de: '+SABORES_ERRO.join(', ');}
     if(ITENS_ERRO.length){const st=document.getElementById('stxt');st.textContent+=' · ⚠ adicionais '+ITENS_ERRO.join(', ')+' indisponível';st.title=(st.title?st.title+' · ':'')+'Falha ao carregar adicionais de: '+ITENS_ERRO.join(', ');}
+    if(CLIENTES_ERRO.length){const st=document.getElementById('stxt');st.textContent+=' · ⚠ clientes '+CLIENTES_ERRO.join(', ')+' indisponível';st.title=(st.title?st.title+' · ':'')+'Falha ao carregar clientes de: '+CLIENTES_ERRO.join(', ');}
     console.timeEnd('load total');
     syncUnidadesUI();
     return true;
@@ -1604,7 +1643,9 @@ function pgClientes(){
   inactivePage=0;
   const inactiveSortBtns=[['last_asc','Último pedido ↑'],['last_desc','Último pedido ↓'],['days_asc','Inativo há ↑'],['days_desc','Inativo há ↓'],['orders_desc','Pedidos ↓'],['spent_desc','Total gasto ↓']].map(([m,l])=>`<button class="inactive-sort-btn" data-sort="${m}" onclick="sortInactive('${m}')" style="font-size:10px;font-weight:600;padding:4px 8px;border-radius:20px;border:none;cursor:pointer;font-family:inherit;transition:all .15s;background:${m===inactiveSort?'var(--blue)':'var(--bg3)'};color:${m===inactiveSort?'#fff':'var(--txt2)'}">${l}</button>`).join('');
   const top3LTVHtml=top3LTV.map((v,i)=>`<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;${i<top3LTV.length-1?'border-bottom:1px solid var(--border)':''}"><span style="font-size:11px;color:var(--txt2);font-weight:600">${v.nome}</span><span style="font-size:11px;color:var(--green);font-weight:700">${fmtR(v.ltv)}/ano</span></div>`).join('')||'<div style="color:var(--txt3);font-size:11px">Dados insuficientes</div>';
-  const pedidosVHIST=VHIST_PITUBA.filter(v=>v.data>=is&&v.data<=fs&&!v.cancelado).length;
+  // pedidos sem cadastro = vendas das unidades selecionadas (só as que têm clientes carregados) − pedidos identificados
+  const unCli=new Set(UNIDADES_SEL.filter(u=>!CLIENTES_ERRO.includes(u)));
+  const pedidosVHIST=VHIST.filter(v=>unCli.has(v.unidade)&&v.data>=is&&v.data<=fs&&!v.cancelado).length;
   const semCadastro=Math.max(pedidosVHIST-dados.length,0);
 
   mc.innerHTML=`
