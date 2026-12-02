@@ -372,7 +372,7 @@ const DADOS_POR_MODULO={
   dias:               ['Pituba','Alphaville','Vilas'],
   bairros:            ['Pituba'],
   clientes:           ['Pituba','Alphaville','Vilas'],
-  cupons:             ['Pituba'],
+  cupons:             ['Pituba','Alphaville','Vilas'],
   adicionais:         ['Pituba','Alphaville','Vilas'],
   tabela:             ['Pituba','Alphaville','Vilas'],
   dre:                ['Pituba'],
@@ -388,6 +388,7 @@ let RAW=[],VRAW=[],VCMP=[],VHIST=[],BAIRROS=[],COORDS={},CLIENTES=[],CUPONS=[],I
 let cMode='auto',PAGE='analytics',CHARTS={};
 let VHIST_ALL=[],VHIST_PITUBA=[],UNIDADES_ERRO=[];
 let RAW_ALL=[],SABORES_ERRO=[],ITENS_ALL=[],ITENS_ERRO=[]; // RAW_ALL = sabores de todas as unidades; RAW = só as selecionadas
+let CUPONS_ALL=[],CUPONS_ERRO=[]; // CUPONS_ALL = cupons de todas as unidades; CUPONS = só as selecionadas
 let CLIENTES_ALL=[],CLIENTES_ERRO=[]; // CLIENTES_ALL = clientes de todas as unidades; CLIENTES = só as selecionadas
 const MODS_SABORES=['sabores','horarios','dias','tabela','analytics_sabores','financeiro_sabores'];
 let UNIDADES_SEL=lerUnidadesSalvas();
@@ -428,12 +429,12 @@ function lerUnidadesSalvas(){
 function salvarUnidades(){try{localStorage.setItem(UNIDADES_KEY,JSON.stringify(UNIDADES_SEL));}catch(e){}}
 function soPituba(){return UNIDADES_SEL.length===1&&UNIDADES_SEL[0]==='Pituba';}
 function incluiPituba(){return UNIDADES_SEL.includes('Pituba');}
-function filtrarVhistUnidades(){const s=new Set(UNIDADES_SEL);VHIST=VHIST_ALL.filter(v=>s.has(v.unidade));RAW=RAW_ALL.filter(d=>s.has(d.unidade));ITENS=ITENS_ALL.filter(d=>s.has(d.unidade));CLIENTES=CLIENTES_ALL.filter(d=>s.has(d.unidade));}
+function filtrarVhistUnidades(){const s=new Set(UNIDADES_SEL);VHIST=VHIST_ALL.filter(v=>s.has(v.unidade));RAW=RAW_ALL.filter(d=>s.has(d.unidade));ITENS=ITENS_ALL.filter(d=>s.has(d.unidade));CLIENTES=CLIENTES_ALL.filter(d=>s.has(d.unidade));CUPONS=CUPONS_ALL.filter(d=>s.has(d.unidade));}
 function avisoParcialHTML(mod){
   if(soPituba())return'';
   const d=DADOS_POR_MODULO[mod]||['Pituba'];
   const faltam=UNIDADES_SEL.filter(u=>!d.includes(u));
-  const errCarga=MODS_SABORES.includes(mod)?{l:SABORES_ERRO,n:'os sabores'}:mod==='adicionais'?{l:ITENS_ERRO,n:'os adicionais'}:mod==='clientes'?{l:CLIENTES_ERRO,n:'os clientes'}:{l:[],n:''};
+  const errCarga=MODS_SABORES.includes(mod)?{l:SABORES_ERRO,n:'os sabores'}:mod==='adicionais'?{l:ITENS_ERRO,n:'os adicionais'}:mod==='clientes'?{l:CLIENTES_ERRO,n:'os clientes'}:mod==='cupons'?{l:CUPONS_ERRO,n:'os cupons'}:{l:[],n:''};
   const erro=UNIDADES_SEL.filter(u=>d.includes(u)&&errCarga.l.includes(u));
   if(!faltam.length&&!erro.length)return'';
   const tem=(d.length===1&&d[0]==='Pituba')?'a Pituba':listaUnidadesTxt(d);
@@ -722,6 +723,34 @@ async function load(){
       finally{console.timeEnd(aba);}
     }));
 
+    // Cupons das outras unidades (Cupons_Raw_<unidade>): mesmo parse/formato da Pituba + campo unidade.
+    // Só as unidades que o usuário pode ver; cada aba com try/catch próprio. Baixa em paralelo (o await é depois).
+    CUPONS_ERRO=[];
+    const outrosCuponsP=Promise.all([['Alphaville','Cupons_Raw_Alphaville'],['Vilas','Cupons_Raw_Vilas']].filter(([un])=>unidadesPermitidas().includes(un)).map(async([un,aba])=>{
+      console.time(aba);
+      try{
+        const resp=await fetch(BASE+encodeURIComponent(aba));
+        const txt=await resp.text();
+        const js=JSON.parse(txt.replace(/^[^\(]+\(/,'').replace(/\);?$/,''));
+        const lst=[];
+        (js.table.rows||[]).forEach(r=>{
+          if(!r||!r.c)return;
+          let dt='';
+          const dv=r.c[1]?.v||'';
+          if(typeof dv==='string'&&dv.startsWith('Date(')){const p=dv.replace('Date(','').replace(')','').split(',');dt=p[0]+'-'+String(parseInt(p[1])+1).padStart(2,'0')+'-'+String(parseInt(p[2])).padStart(2,'0');}
+          else if(typeof dv==='string')dt=dv.substring(0,10);
+          const st=String(r.c[8]?.v||'');
+          const d={idPedido:String(r.c[0]?.v||''),data:dt,cupom:String(r.c[2]?.v||''),tipo:String(r.c[3]?.v||''),desconto:parseFloat(r.c[4]?.v||0),valorTotal:parseFloat(r.c[5]?.v||0),descontoTotal:parseFloat(r.c[6]?.v||0),canal:String(r.c[7]?.v||''),cancelado:st==='Cancelado',unidade:un};
+          // ignora cabeçalho e linhas inválidas (data fora do formato ou sem cupom)
+          if(/^\d{4}-\d{2}-\d{2}$/.test(d.data)&&d.cupom)lst.push(d);
+        });
+        if(!lst.length)throw new Error('nenhuma linha válida (aba ausente ou vazia)');
+        console.log(aba+':',lst.length,'registros');
+        return lst;
+      }catch(e){console.log(aba+' err:',e);CUPONS_ERRO.push(un);return[];}
+      finally{console.timeEnd(aba);}
+    }));
+
     if(carregaPituba){ // abas só da Pituba: Vendas_Raw, Bairros_Raw, CEPs_Coords, Clientes_Raw, Cupons_Raw, Itens_Raw
     // Vendas_Raw
     try{
@@ -801,6 +830,7 @@ async function load(){
     console.timeEnd('Clientes_Raw (Pituba)');
 
     // Cupons_Raw
+    console.time('Cupons_Raw (Pituba)');
     try{
       const urlCup=BASE+encodeURIComponent('Cupons_Raw');
       const respCup=await fetch(urlCup);
@@ -816,6 +846,7 @@ async function load(){
       }).filter(d=>d.cupom);
       console.log('Cupons_Raw:',CUPONS.length,'registros');
     }catch(e){console.log('Cupons err:',e);}
+    console.timeEnd('Cupons_Raw (Pituba)');
 
     // Itens_Raw (Adicionais: Bebida/Roll/Finger/Sweet Roll)
     try{
@@ -840,6 +871,8 @@ async function load(){
     const ITENS_PITUBA=ITENS;
     CLIENTES.forEach(d=>{d.unidade='Pituba';});
     const CLIENTES_PITUBA=CLIENTES;
+    CUPONS.forEach(d=>{d.unidade='Pituba';});
+    const CUPONS_PITUBA=CUPONS;
 
     // Adicionais das outras unidades (Itens_Raw_<unidade>): mesmo parse/formato da Pituba + campo unidade.
     // Só as unidades que o usuário pode ver; cada aba com try/catch próprio.
@@ -873,6 +906,10 @@ async function load(){
     const outrosClientes=await outrosClientesP;
     console.timeEnd('Clientes outras unidades (espera)');
     CLIENTES_ALL=CLIENTES_PITUBA.concat(...outrosClientes);
+    console.time('Cupons outras unidades (espera)');
+    const outrosCupons=await outrosCuponsP;
+    console.timeEnd('Cupons outras unidades (espera)');
+    CUPONS_ALL=CUPONS_PITUBA.concat(...outrosCupons);
     filtrarVhistUnidades();
 
     const sel=document.getElementById('fSab');
@@ -883,6 +920,7 @@ async function load(){
     if(SABORES_ERRO.length){const st=document.getElementById('stxt');st.textContent+=' · ⚠ sabores '+SABORES_ERRO.join(', ')+' indisponível';st.title=(st.title?st.title+' · ':'')+'Falha ao carregar sabores de: '+SABORES_ERRO.join(', ');}
     if(ITENS_ERRO.length){const st=document.getElementById('stxt');st.textContent+=' · ⚠ adicionais '+ITENS_ERRO.join(', ')+' indisponível';st.title=(st.title?st.title+' · ':'')+'Falha ao carregar adicionais de: '+ITENS_ERRO.join(', ');}
     if(CLIENTES_ERRO.length){const st=document.getElementById('stxt');st.textContent+=' · ⚠ clientes '+CLIENTES_ERRO.join(', ')+' indisponível';st.title=(st.title?st.title+' · ':'')+'Falha ao carregar clientes de: '+CLIENTES_ERRO.join(', ');}
+    if(CUPONS_ERRO.length){const st=document.getElementById('stxt');st.textContent+=' · ⚠ cupons '+CUPONS_ERRO.join(', ')+' indisponível';st.title=(st.title?st.title+' · ':'')+'Falha ao carregar cupons de: '+CUPONS_ERRO.join(', ');}
     console.timeEnd('load total');
     syncUnidadesUI();
     return true;
