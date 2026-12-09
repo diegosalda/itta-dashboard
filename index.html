@@ -386,10 +386,20 @@ const DADOS_POR_MODULO={
 const SABOR_INVISIVEIS=/[\u2060\u200B\uFEFF]/g; // caracteres invisíveis removidos dos nomes (ex.: "⁠Parma Agridoce | Sabor do Mês" com U+2060)
 const SABOR_REGRAS=[
   [/^1\/2\s+(.+\|\s*Sabor do M[eê]s)\s*$/i,'$1'],            // "1/2 X | Sabor do Mês" → "X | Sabor do Mês" (a quantidade já vem 0,5)
+  [/^1\/2\s+(?!.*\s1\/2\s)(.+)$/i,'$1'],                      // "1/2 X" → "X" (qualquer sabor; quantidade já vem 0,5). Não toca nomes com outro "1/2" no meio, ex.: "1/2 Calabresa e 1/2 Marguerita"
   ['Corn e Bacon','Corn & Bacon'],
   ['Pizza La Mortazza','La Mortazza | Sabor do Mês'],
   ['Dolce Napoli','Dolce Napoli | Sabor do Mês'],
 ];
+// ── Itens que NÃO são sabor (removidos na leitura; as planilhas não mudam) ──
+// padroes: expressões regulares testadas no nome já unificado. unidades: em quais unidades a remoção vale.
+// A Pituba ficou de fora de propósito: lá "Tradicional" aparece (7 pizzas no Sabores_6meses, set–out/2026) e removê-lo
+// mudaria os números atuais. Para remover também na Pituba, acrescente 'Pituba' em unidades.
+const SABOR_IGNORAR={
+  padroes:[/^tradicional/i,/sem borda$/i], // "Tradicional", "Tradicional - sem Borda", qualquer nome que comece com "Tradicional" ou termine com "sem Borda"
+  unidades:['Alphaville','Vilas'],
+};
+function ignorarSabor(nome,unidade){const s=String(nome||'').trim();return SABOR_IGNORAR.unidades.includes(unidade)&&SABOR_IGNORAR.padroes.some(re=>re.test(s));}
 function unificaSabor(n){
   let s=String(n??'').replace(SABOR_INVISIVEIS,'');
   for(const[de,para] of SABOR_REGRAS){
@@ -636,7 +646,7 @@ async function load(){
             tamanho:r.c[5]?.v||'',tipo:r.c[6]?.v||'',
             qtd:parseFloat(r.c[7]?.v||0),id:String(r.c[8]?.v||'')
           };
-          if (d.sabor && d.qtd > 0) RAW.push(d);
+          if (d.sabor && d.qtd > 0 && !ignorarSabor(d.sabor,'Pituba')) RAW.push(d);
         }
         idx = end;
         const pct = Math.round(idx/totalRows*100);
@@ -695,7 +705,7 @@ async function load(){
             qtd:parseFloat(r.c[7]?.v||0),id:String(r.c[8]?.v||''),unidade:un
           };
           // ignora cabeçalho e linhas inválidas (data fora do formato, sem sabor ou sem quantidade)
-          if(/^\d{4}-\d{2}-\d{2}$/.test(d.data)&&d.sabor&&d.qtd>0)lst.push(d);
+          if(/^\d{4}-\d{2}-\d{2}$/.test(d.data)&&d.sabor&&d.qtd>0&&!ignorarSabor(d.sabor,un))lst.push(d);
         });
         if(!lst.length)throw new Error('nenhuma linha válida (aba ausente ou vazia)');
         console.log(aba+':',lst.length,'registros');
@@ -958,12 +968,13 @@ async function load(){
   }
 }
 
-function rankHTML(lista,mapaB,max,inc){
+function rankHTML(lista,mapaB,max,inc,posMap){ // posMap (opcional): posição no ranking geral, usada quando o ranking está filtrado
   return lista.map(([sab,v],i)=>{
     const va=mapaB[sab]?.total||0,d=dlt(v.total,va),pct=Math.round(v.total/max*100);
-    const cls=i===0?'g1':i===1?'g2':i===2?'g3':'';
+    const pos=posMap?posMap[sab]:i+1;
+    const cls=pos===1?'g1':pos===2?'g2':pos===3?'g3':'';
     return`<div class="ri">
-      <div class="ri-pos ${cls}">${i+1}</div>
+      <div class="ri-pos ${cls}"${posMap?' style="width:auto;min-width:26px"':''}>${posMap?'#'+pos:pos}</div>
       <div class="ri-info">
         <div class="ri-nome">${sab}</div>
         <div class="ri-tags">
@@ -1359,13 +1370,54 @@ function pgSabores(at,an,i,f,ci,cf){
   const lista=Object.entries(mA).sort((a,b)=>b[1].total-a[1].total);
   const mx=lista[0]?.[1].total||1;
   const top8=lista.slice(0,8);
+  // Filtro do ranking: opções = todos os sabores nos dados das unidades selecionadas (RAW), não só a lista fixa SABS.
+  // A posição (#) é a do ranking geral do período, calculada antes de filtrar.
+  const pos={};lista.forEach(([sab],k)=>{pos[sab]=k+1;});
+  const todos=[...new Set(RAW.map(d=>d.sabor).filter(Boolean).concat([...SAB_SEL]))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  _sabRank={lista,mB,mx,inc,pos,todos};
+  const stB='font-size:10px;font-weight:600;padding:5px 10px;border-radius:20px;border:none;cursor:pointer;font-family:inherit;background:var(--bg3);color:var(--txt2)';
   document.getElementById('mc').innerHTML=`
     <div class="g31">
-      <div class="card"><div class="card-hdr"><div><div class="card-ttl">Ranking completo</div><div class="card-sub">${lista.length} sabores</div></div></div>${rankHTML(lista,mB,mx,inc)}</div>
+      <div class="card"><div class="card-hdr"><div><div class="card-ttl">Ranking completo</div><div class="card-sub" id="sabSub">${lista.length} sabores</div></div></div>
+        <div style="margin-bottom:10px">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <input id="sabBusca" type="text" placeholder="Filtrar sabores..." oninput="renderSabOpcoes(true)" onfocus="renderSabOpcoes(true)" style="font-size:11px;padding:5px 12px;border-radius:20px;border:1px solid var(--border2);background:var(--bg3);color:var(--txt);font-family:inherit;outline:none;width:180px">
+            <button onclick="toggleSabOpcoes()" style="${stB}">▾ escolher</button>
+            <button onclick="limparSabFiltro()" style="${stB}">limpar</button>
+            <span id="sabSelInfo" style="font-size:10px;color:var(--txt3)"></span>
+          </div>
+          <div id="sabOpcoes" style="display:none;max-height:200px;overflow:auto;border:1px solid var(--border2);border-radius:8px;margin-top:6px;padding:4px 10px;background:var(--bg3)"></div>
+        </div>
+        <div id="sabRankBody"></div></div>
       <div class="card"><div class="card-hdr"><div><div class="card-ttl">Top 8 por tamanho</div><div class="card-sub">Grande · Média · Pequena</div></div></div><canvas id="cSab" height="300"></canvas></div>
     </div>`;
+  renderSabRanking();
   dC('cSab');CHARTS['cSab']=new Chart(document.getElementById('cSab').getContext('2d'),{type:'bar',data:{labels:top8.map(([s])=>s.length>16?s.substring(0,16)+'…':s),datasets:[{label:'Grande',data:top8.map(([,v])=>v.G||0),backgroundColor:'#e03535',borderRadius:4},{label:'Média',data:top8.map(([,v])=>v.M||0),backgroundColor:'#f97316',borderRadius:4},{label:'Pequena',data:top8.map(([,v])=>v.P||0),backgroundColor:'#a855f7',borderRadius:4}]},options:{...CO,indexAxis:'y',scales:{...CO.scales,x:{...CO.scales.x,stacked:true},y:{...CO.scales.y,stacked:true}}}});
 }
+
+// Filtro de sabores do módulo Sabores (seleção múltipla; mantida entre trocas de período/unidade)
+let SAB_SEL=new Set(),_sabRank=null;
+function escH(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function renderSabRanking(){
+  const R=_sabRank,body=document.getElementById('sabRankBody');if(!R||!body)return;
+  const sub=document.getElementById('sabSub'),info=document.getElementById('sabSelInfo');
+  if(!SAB_SEL.size){body.innerHTML=rankHTML(R.lista,R.mB,R.mx,R.inc);if(sub)sub.textContent=R.lista.length+' sabores';if(info)info.textContent='';return;}
+  const fil=R.lista.filter(([sab])=>SAB_SEL.has(sab));
+  const semVenda=[...SAB_SEL].filter(sab=>!R.pos[sab]).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  body.innerHTML=rankHTML(fil,R.mB,R.mx,R.inc,R.pos)+semVenda.map(sab=>`<div class="ri"><div class="ri-pos" style="width:auto;min-width:26px">–</div><div class="ri-info"><div class="ri-nome">${escH(sab)}</div><div style="font-size:9px;color:var(--txt3);margin-top:2px">sem vendas no período</div></div><div class="ri-qtd">0</div></div>`).join('');
+  if(sub)sub.textContent=fil.length+' de '+R.lista.length+' sabores · # = posição no ranking geral';
+  if(info)info.textContent=SAB_SEL.size+(SAB_SEL.size>1?' selecionados':' selecionado');
+}
+function renderSabOpcoes(abrir){
+  const R=_sabRank,el=document.getElementById('sabOpcoes');if(!R||!el)return;
+  if(abrir)el.style.display='block';
+  const q=(document.getElementById('sabBusca')?.value||'').trim().toLowerCase();
+  const ops=R.todos.map((sab,k)=>[sab,k]).filter(([sab])=>!q||sab.toLowerCase().includes(q));
+  el.innerHTML=ops.length?ops.map(([sab,k])=>`<label style="display:flex;align-items:center;gap:6px;font-size:11px;padding:3px 0;cursor:pointer;color:var(--txt2)"><input type="checkbox" data-k="${k}" ${SAB_SEL.has(sab)?'checked':''} onchange="toggleSabFiltro(this)">${escH(sab)}${R.pos[sab]?` <span style="color:var(--txt3);font-size:10px">#${R.pos[sab]}</span>`:''}</label>`).join(''):'<div style="font-size:11px;color:var(--txt3);padding:4px 0">Nenhum sabor encontrado.</div>';
+}
+function toggleSabOpcoes(){const el=document.getElementById('sabOpcoes');if(!el)return;if(el.style.display==='none')renderSabOpcoes(true);else el.style.display='none';}
+function toggleSabFiltro(cb){const sab=_sabRank?.todos[+cb.dataset.k];if(sab==null)return;if(cb.checked)SAB_SEL.add(sab);else SAB_SEL.delete(sab);renderSabRanking();}
+function limparSabFiltro(){SAB_SEL.clear();const b=document.getElementById('sabBusca');if(b)b.value='';const el=document.getElementById('sabOpcoes');if(el)el.style.display='none';renderSabRanking();}
 
 function pgHorarios(at,an){
   const{html,mA,mB,BL}=blocoHTML(at,an);
