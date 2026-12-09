@@ -378,6 +378,26 @@ const DADOS_POR_MODULO={
   dre:                ['Pituba'],
   canais:             ['Pituba','Alphaville','Vilas'],
 };
+// ── Unificação de nomes de sabores (vale para a leitura de TODAS as unidades; as planilhas não mudam) ──
+// Roda antes do norm(). Para acrescentar uma regra, adicione uma linha em SABOR_REGRAS:
+//   ['nome como vem na planilha', 'nome final']   → comparação exata, sem diferenciar maiúsculas/minúsculas
+//   [/expressão regular/i, 'nome final com $1']    → para padrões (ex.: prefixos)
+// As regras são aplicadas em ordem, uma após a outra.
+const SABOR_INVISIVEIS=/[\u2060\u200B\uFEFF]/g; // caracteres invisíveis removidos dos nomes (ex.: "⁠Parma Agridoce | Sabor do Mês" com U+2060)
+const SABOR_REGRAS=[
+  [/^1\/2\s+(.+\|\s*Sabor do M[eê]s)\s*$/i,'$1'],            // "1/2 X | Sabor do Mês" → "X | Sabor do Mês" (a quantidade já vem 0,5)
+  ['Corn e Bacon','Corn & Bacon'],
+  ['Pizza La Mortazza','La Mortazza | Sabor do Mês'],
+  ['Dolce Napoli','Dolce Napoli | Sabor do Mês'],
+];
+function unificaSabor(n){
+  let s=String(n??'').replace(SABOR_INVISIVEIS,'');
+  for(const[de,para] of SABOR_REGRAS){
+    if(de instanceof RegExp){if(de.test(s.trim()))s=s.trim().replace(de,para);}
+    else if(s.trim().toLowerCase()===de.toLowerCase())s=para;
+  }
+  return s;
+}
 // Para limitar período padrão de carregamento (últimos 6 meses = ~180 dias)
 // A planilha completa é carregada, filtros são aplicados no cliente
 const SABS=["La Mortazza | Sabor do Mês","Calabresa","Frango com Catupiry","Calabresa Bombay","Calabresitta","Portuguesa","Marguerita","Quatro Queijos","Lombinho Agridoce","Pepperoni","Calabresa com Catupiry","Bela Parma","Calabronx","Gratinata","Jalapepper (muito apimentada)","La Caprina","Baconzola","Brie com Geleia de Pimenta","Bacon à Moda Itta","Nordestina","Atum","Baiana","Brie com Parma","Caipira Cremoso","Calabresa 4 queijos","Calabresa Especial","Camarão com Catupiry","Di Parma","Camarão com Pesto","Camarão Oriental","Imperial","Frango ao Pesto","Corn & Bacon","Marguerita Especial","Mussarela","Lombinho com Catupiry","Pepperoni com Catupiry","Pepperoni Supremo","Chocolate Meio a Meio"];
@@ -544,6 +564,13 @@ function filtrar(dados,i,f){
 // Utils
 function fmt(n){if(n===undefined||n===null)return'0';if(n%1===0)return Math.round(n).toLocaleString('pt-BR');return n.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});}
 function dlt(a,b){if(!b||b===0)return null;return((a-b)/b*100).toFixed(1);}
+// Período anterior incompleto: menos dias que o atual ou menos de 50% das pizzas do período atual → não mostra a %
+function antIncompleto(totA,totB,i,f,ci,cf){
+  const nd=(a,b)=>Math.round((new Date(ds(b)+'T12:00:00')-new Date(ds(a)+'T12:00:00'))/864e5)+1;
+  return nd(ci,cf)<nd(i,f)||totB<totA*0.5;
+}
+const BADGE_ANT_INC='<span class="db2" style="color:var(--txt3)" title="período anterior incompleto">—</span>';
+function badgeAnt(d,inc){return inc?BADGE_ANT_INC:badge(d);}
 function badge(d,inv){if(d===null)return'';const pos=inv?+d<0:+d>0;return`<span class="db2 ${pos?'up':'dn'}">${+d>0?'↑':'↓'}${Math.abs(d)}%</span>`;}
 function agrupS(dados){const m={};dados.forEach(d=>{if(!m[d.sabor])m[d.sabor]={total:0,G:0,M:0,P:0,tipo:d.tipo};m[d.sabor].total+=d.qtd;if(d.tamanho==='Grande')m[d.sabor].G+=d.qtd;else if(d.tamanho==='Média')m[d.sabor].M+=d.qtd;else if(d.tamanho==='Pequena')m[d.sabor].P+=d.qtd;});return m;}
 function dC(id){if(CHARTS[id]){CHARTS[id].destroy();delete CHARTS[id];}}
@@ -605,7 +632,7 @@ async function load(){
           const r = rows[i];
           const d = {
             data:pD(r.c[0]?.v),hora:pH(r.c[1]?.v),bloco:pB(r.c[2]?.v)||pB(r.c[1]?.v),
-            dia:r.c[3]?.v||'',sabor:norm(r.c[4]?.v||''),
+            dia:r.c[3]?.v||'',sabor:norm(unificaSabor(r.c[4]?.v||'')),
             tamanho:r.c[5]?.v||'',tipo:r.c[6]?.v||'',
             qtd:parseFloat(r.c[7]?.v||0),id:String(r.c[8]?.v||'')
           };
@@ -663,7 +690,7 @@ async function load(){
           if(!r||!r.c)return;
           const d={
             data:pD(r.c[0]?.v),hora:pH(r.c[1]?.v),bloco:pB(r.c[2]?.v)||pB(r.c[1]?.v),
-            dia:r.c[3]?.v||'',sabor:norm(r.c[4]?.v||''),
+            dia:r.c[3]?.v||'',sabor:norm(unificaSabor(r.c[4]?.v||'')),
             tamanho:r.c[5]?.v||'',tipo:r.c[6]?.v||'',
             qtd:parseFloat(r.c[7]?.v||0),id:String(r.c[8]?.v||''),unidade:un
           };
@@ -931,7 +958,7 @@ async function load(){
   }
 }
 
-function rankHTML(lista,mapaB,max){
+function rankHTML(lista,mapaB,max,inc){
   return lista.map(([sab,v],i)=>{
     const va=mapaB[sab]?.total||0,d=dlt(v.total,va),pct=Math.round(v.total/max*100);
     const cls=i===0?'g1':i===1?'g2':i===2?'g3':'';
@@ -946,7 +973,7 @@ function rankHTML(lista,mapaB,max){
           ${v.P?`<span class="tag tag-P">P ${fmt(v.P)}</span>`:''}
         </div>
         <div class="ri-bar"><div class="ri-bar-fill" style="width:${pct}%"></div></div>
-        ${d!==null?`<div class="ri-d">${badge(d)} <span style="color:var(--txt3);font-size:9px">vs ant. (${fmt(va)})</span></div>`:''}
+        ${(d!==null||inc)?`<div class="ri-d">${badgeAnt(d,inc)} <span style="color:var(--txt3);font-size:9px">vs ant. (${fmt(va)})</span></div>`:''}
       </div>
       <div class="ri-qtd">${fmt(v.total)}</div>
     </div>`;
@@ -993,7 +1020,7 @@ function aplicar(){
     if(semDadosNoModulo(PAGE)){document.getElementById('mc').innerHTML='<div class="loading" style="color:var(--txt3)">Os dados deste módulo ainda não estão disponíveis para '+listaUnidadesTxt(UNIDADES_SEL)+'.</div>';return;}
     if(PAGE==='financeiro'){pgFinanceiro(at,an,i,f,ci,cf);}
     else if(PAGE==='analytics')pgOverview(at,an,i,f,ci,cf);
-    else if(PAGE==='sabores')pgSabores(at,an);
+    else if(PAGE==='sabores')pgSabores(at,an,i,f,ci,cf);
     else if(PAGE==='horarios')pgHorarios(at,an);
     else if(PAGE==='dias')pgDias(at,an,i,f,ci,cf);
     else if(PAGE==='bairros')pgBairros();
@@ -1049,6 +1076,7 @@ function pgOverview(at,an,i,f,ci,cf){
   const canEstA=canA*tickOvA;
   const canEstB=canB*tickOvB;
   const d1=dlt(totA,totB),d2=dlt(pedA,pedB),d3=dlt(sabA,sabB),d4=dlt(canEstA,canEstB);
+  const incSab=antIncompleto(totA,totB,i,f,ci,cf); // cards de pizzas/sabores e top 5 sabores
   // Faturamento (pedidos não cancelados) e ticket médio — respeitam as unidades selecionadas
   const fatOvA=vhOvA.reduce((s,v)=>s+(v.valor||0),0);
   const fatOvB=vhOvB.reduce((s,v)=>s+(v.valor||0),0);
@@ -1066,7 +1094,7 @@ function pgOverview(at,an,i,f,ci,cf){
   const topRows=top5.map(([sab,v],ii)=>{
     const va=mapaB[sab]?.total||0,dd=dlt(v.total,va),pct=Math.round(v.total/mx*100);
     const cls=ii===0?'g1':ii===1?'g2':ii===2?'g3':'';
-    return '<div class="ri"><div class="ri-pos '+cls+'">'+(ii+1)+'</div><div class="ri-info"><div class="ri-nome">'+sab+'</div><div class="ri-tags">'+(v.G?'<span class="tag tag-G">G '+fmt(v.G)+'</span>':'')+(v.M?' <span class="tag tag-M">M '+fmt(v.M)+'</span>':'')+(v.P?' <span class="tag tag-P">P '+fmt(v.P)+'</span>':'')+'</div><div class="ri-bar"><div class="ri-bar-fill" style="width:'+pct+'%"></div></div>'+(dd!==null?'<div class="ri-d">'+badge(dd)+' <span style="color:var(--txt3);font-size:9px">vs ant. ('+fmt(va)+')</span></div>':'')+'</div><div class="ri-qtd">'+fmt(v.total)+'</div></div>';
+    return '<div class="ri"><div class="ri-pos '+cls+'">'+(ii+1)+'</div><div class="ri-info"><div class="ri-nome">'+sab+'</div><div class="ri-tags">'+(v.G?'<span class="tag tag-G">G '+fmt(v.G)+'</span>':'')+(v.M?' <span class="tag tag-M">M '+fmt(v.M)+'</span>':'')+(v.P?' <span class="tag tag-P">P '+fmt(v.P)+'</span>':'')+'</div><div class="ri-bar"><div class="ri-bar-fill" style="width:'+pct+'%"></div></div>'+((dd!==null||incSab)?'<div class="ri-d">'+badgeAnt(dd,incSab)+' <span style="color:var(--txt3);font-size:9px">vs ant. ('+fmt(va)+')</span></div>':'')+'</div><div class="ri-qtd">'+fmt(v.total)+'</div></div>';
   }).join('');
 
   const BLO=['17:30','18:00','18:30','19:00','19:30','20:00','20:30','21:00','21:30','22:00','22:30'];
@@ -1102,11 +1130,11 @@ function pgOverview(at,an,i,f,ci,cf){
 
   mc.innerHTML=
     '<div class="metrics m6">'+
-    '<div class="mc green"><div class="mc-icon">🍕</div><div class="mc-lbl">Pizzas vendidas</div><div class="mc-val">'+fmt(totA)+'</div>'+notaPit+'<div class="mc-comp">'+badge(d1)+'<span class="mc-ct">vs ant. ('+fmt(totB)+')</span></div></div>'+
+    '<div class="mc green"><div class="mc-icon">🍕</div><div class="mc-lbl">Pizzas vendidas</div><div class="mc-val">'+fmt(totA)+'</div>'+notaPit+'<div class="mc-comp">'+badgeAnt(d1,incSab)+'<span class="mc-ct">vs ant. ('+fmt(totB)+')</span></div></div>'+
     '<div class="mc orange"><div class="mc-icon">🧾</div><div class="mc-lbl">Pedidos únicos</div><div class="mc-val">'+fmt(pedA)+'</div><div class="mc-comp">'+badge(d2)+'<span class="mc-ct">vs ant. ('+fmt(pedB)+')</span></div></div>'+
     '<div class="mc teal"><div class="mc-icon">💰</div><div class="mc-lbl">Faturamento</div><div class="mc-val">'+fmtR(fatOvA)+'</div><div class="mc-comp">'+badge(dFat)+'<span class="mc-ct">vs ant. ('+fmtR(fatOvB)+')</span></div></div>'+
     '<div class="mc blue"><div class="mc-icon">🎟️</div><div class="mc-lbl">Ticket médio</div><div class="mc-val">'+fmtR(tickOvA)+'</div><div class="mc-comp">'+badge(dTick)+'<span class="mc-ct">vs ant. ('+fmtR(tickOvB)+')</span></div></div>'+
-    '<div class="mc purple"><div class="mc-icon">✨</div><div class="mc-lbl">Sabores vendidos</div><div class="mc-val">'+sabA+'</div>'+notaPit+'<div class="mc-comp">'+badge(d3)+'<span class="mc-ct">vs ant. ('+sabB+')</span></div></div>'+
+    '<div class="mc purple"><div class="mc-icon">✨</div><div class="mc-lbl">Sabores vendidos</div><div class="mc-val">'+sabA+'</div>'+notaPit+'<div class="mc-comp">'+badgeAnt(d3,incSab)+'<span class="mc-ct">vs ant. ('+sabB+')</span></div></div>'+
     '<div class="mc red"><div class="mc-icon">❌</div><div class="mc-lbl">Cancelamentos</div><div class="mc-val">'+fmtR(canEstA)+'</div><div style="font-size:9px;color:var(--txt3);margin-top:3px">⚠️ estimativa baseada no ticket médio</div><div class="mc-comp">'+badge(d4,true)+'<span style="font-size:10px;color:var(--txt3)">'+canA+' pedidos</span><span class="mc-ct">vs ant. ('+fmtR(canEstB)+')</span></div></div>'+
     '</div>'+
     avisoParcialHTML('analytics_sabores')+
@@ -1325,14 +1353,15 @@ function pgFinanceiro(at,an,i,f,ci,cf){
 
 function fmtR(n){if(!n&&n!==0)return'R$ 0';return'R$ '+Number(n).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});}
 
-function pgSabores(at,an){
+function pgSabores(at,an,i,f,ci,cf){
   const mA=agrupS(at),mB=agrupS(an);
+  const inc=antIncompleto(at.reduce((s,d)=>s+d.qtd,0),an.reduce((s,d)=>s+d.qtd,0),i,f,ci,cf);
   const lista=Object.entries(mA).sort((a,b)=>b[1].total-a[1].total);
   const mx=lista[0]?.[1].total||1;
   const top8=lista.slice(0,8);
   document.getElementById('mc').innerHTML=`
     <div class="g31">
-      <div class="card"><div class="card-hdr"><div><div class="card-ttl">Ranking completo</div><div class="card-sub">${lista.length} sabores</div></div></div>${rankHTML(lista,mB,mx)}</div>
+      <div class="card"><div class="card-hdr"><div><div class="card-ttl">Ranking completo</div><div class="card-sub">${lista.length} sabores</div></div></div>${rankHTML(lista,mB,mx,inc)}</div>
       <div class="card"><div class="card-hdr"><div><div class="card-ttl">Top 8 por tamanho</div><div class="card-sub">Grande · Média · Pequena</div></div></div><canvas id="cSab" height="300"></canvas></div>
     </div>`;
   dC('cSab');CHARTS['cSab']=new Chart(document.getElementById('cSab').getContext('2d'),{type:'bar',data:{labels:top8.map(([s])=>s.length>16?s.substring(0,16)+'…':s),datasets:[{label:'Grande',data:top8.map(([,v])=>v.G||0),backgroundColor:'#e03535',borderRadius:4},{label:'Média',data:top8.map(([,v])=>v.M||0),backgroundColor:'#f97316',borderRadius:4},{label:'Pequena',data:top8.map(([,v])=>v.P||0),backgroundColor:'#a855f7',borderRadius:4}]},options:{...CO,indexAxis:'y',scales:{...CO.scales,x:{...CO.scales.x,stacked:true},y:{...CO.scales.y,stacked:true}}}});
