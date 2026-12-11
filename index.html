@@ -412,7 +412,27 @@ function unificaSabor(n){
 // A planilha completa é carregada, filtros são aplicados no cliente
 const SABS=["La Mortazza | Sabor do Mês","Calabresa","Frango com Catupiry","Calabresa Bombay","Calabresitta","Portuguesa","Marguerita","Quatro Queijos","Lombinho Agridoce","Pepperoni","Calabresa com Catupiry","Bela Parma","Calabronx","Gratinata","Jalapepper (muito apimentada)","La Caprina","Baconzola","Brie com Geleia de Pimenta","Bacon à Moda Itta","Nordestina","Atum","Baiana","Brie com Parma","Caipira Cremoso","Calabresa 4 queijos","Calabresa Especial","Camarão com Catupiry","Di Parma","Camarão com Pesto","Camarão Oriental","Imperial","Frango ao Pesto","Corn & Bacon","Marguerita Especial","Mussarela","Lombinho com Catupiry","Pepperoni com Catupiry","Pepperoni Supremo","Chocolate Meio a Meio"];
 
-function norm(n){const s=(n||'').trim();for(const x of SABS){if(x.toLowerCase()===s.toLowerCase())return x;if(s.toLowerCase().includes(x.toLowerCase())||x.toLowerCase().includes(s.toLowerCase()))return x;}return s;}
+// ── Padronização de nomes (EXATA) ──
+// Compara o nome sem acentos, maiúsculas, espaços extras e caracteres invisíveis com a lista SABS e com as variantes abaixo.
+// Nome que não casa exatamente fica como veio (ex.: "1/2 Calabresa e 1/2 Marguerita", "Atum Especial").
+// Variantes conhecidas: ['nome como vem', 'nome final da lista SABS'] (comparação sem acento/maiúsculas).
+const SABOR_VARIANTES=[
+  ['Calabresitta - A Mais Pedida','Calabresitta'],
+];
+const SABOR_PREFIXO=/^pizza\s+(de\s+)?/; // "Pizza de Calabresa", "Pizza Portuguesa" → nome sem o prefixo, se ele estiver em SABS
+function chaveSabor(n){return String(n??'').replace(SABOR_INVISIVEIS,'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLowerCase();}
+const SABS_IDX={};
+SABS.forEach(x=>{SABS_IDX[chaveSabor(x)]=x;});
+SABOR_VARIANTES.forEach(([de,para])=>{SABS_IDX[chaveSabor(de)]=para;});
+function norm(n){
+  const s=String(n??'').replace(SABOR_INVISIVEIS,'').replace(/\s+/g,' ').trim();
+  if(!s)return'';
+  const k=chaveSabor(s);
+  if(SABS_IDX[k])return SABS_IDX[k];
+  const k2=k.replace(SABOR_PREFIXO,'');
+  if(k2!==k&&SABS_IDX[k2])return SABS_IDX[k2];
+  return s;
+}
 
 let RAW=[],VRAW=[],VCMP=[],VHIST=[],BAIRROS=[],COORDS={},CLIENTES=[],CUPONS=[],ITENS=[];
 let cMode='auto',PAGE='analytics',CHARTS={};
@@ -999,7 +1019,10 @@ async function load(){
     filtrarVhistUnidades();
 
     const sel=document.getElementById('fSab');
-    SABS.forEach(s=>{const o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o);});
+    // opções: lista SABS + demais nomes que aparecem nos dados (com a padronização exata, nomes fora da SABS ficam como vêm)
+    while(sel.options.length>1)sel.remove(1);
+    const extrasSab=[...new Set(RAW_ALL.map(d=>d.sabor).filter(x=>x&&!SABS.includes(x)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+    SABS.concat(extrasSab).forEach(s=>{const o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o);});
     document.getElementById('sdot').style.cssText='background:var(--green);box-shadow:0 0 8px var(--green)';
     document.getElementById('stxt').textContent='Sincronizado hoje';
     if(UNIDADES_ERRO.length){const st=document.getElementById('stxt');st.textContent+=' · ⚠ '+UNIDADES_ERRO.join(', ')+' indisponível';st.title='Falha ao carregar vendas de: '+UNIDADES_ERRO.join(', ');}
