@@ -386,7 +386,7 @@ const DADOS_POR_MODULO={
 const SABOR_INVISIVEIS=/[\u2060\u200B\uFEFF]/g; // caracteres invisíveis removidos dos nomes (ex.: "⁠Parma Agridoce | Sabor do Mês" com U+2060)
 const SABOR_REGRAS=[
   [/^1\/2\s+(.+\|\s*Sabor do M[eê]s)\s*$/i,'$1'],            // "1/2 X | Sabor do Mês" → "X | Sabor do Mês" (a quantidade já vem 0,5)
-  [/^1\/2\s+(?!.*\s1\/2\s)(.+)$/i,'$1'],                      // "1/2 X" → "X" (qualquer sabor; quantidade já vem 0,5). Não toca nomes com outro "1/2" no meio, ex.: "1/2 Calabresa e 1/2 Marguerita"
+  [/^1\/2\s+(?!.*\s1\/2\s)(.+)$/i,'$1'],                      // "1/2 X" → "X" (qualquer sabor; quantidade já vem 0,5). Não toca nomes com outro "1/2" no meio, ex.: "1/2 Calabresa e 1/2 Marguerita" (esses são divididos em divideMeio)
   ['Corn e Bacon','Corn & Bacon'],
   ['Pizza La Mortazza','La Mortazza | Sabor do Mês'],
   ['Dolce Napoli','Dolce Napoli | Sabor do Mês'],
@@ -408,13 +408,21 @@ function unificaSabor(n){
   }
   return s;
 }
+// ── Meio a meio: "1/2 X e 1/2 Y" vira duas linhas (X e Y), cada uma com metade da quantidade e o mesmo tamanho ──
+// O total de pizzas não muda; só a distribuição entre sabores. Cada metade passa por unificaSabor() e norm().
+const SABOR_MEIO=/^1\/2\s+(.+?)\s+e\s+1\/2\s+(.+)$/i;
+function divideMeio(d,nomeCru){
+  const m=String(nomeCru??'').replace(SABOR_INVISIVEIS,'').replace(/\s+/g,' ').trim().match(SABOR_MEIO);
+  if(!m)return[d];
+  return[m[1],m[2]].map(x=>({...d,sabor:norm(unificaSabor(x)),qtd:d.qtd/2}));
+}
 // Para limitar período padrão de carregamento (últimos 6 meses = ~180 dias)
 // A planilha completa é carregada, filtros são aplicados no cliente
 const SABS=["La Mortazza | Sabor do Mês","Calabresa","Frango com Catupiry","Calabresa Bombay","Calabresitta","Portuguesa","Marguerita","Quatro Queijos","Lombinho Agridoce","Pepperoni","Calabresa com Catupiry","Bela Parma","Calabronx","Gratinata","Jalapepper (muito apimentada)","La Caprina","Baconzola","Brie com Geleia de Pimenta","Bacon à Moda Itta","Nordestina","Atum","Baiana","Brie com Parma","Caipira Cremoso","Calabresa 4 queijos","Calabresa Especial","Camarão com Catupiry","Di Parma","Camarão com Pesto","Camarão Oriental","Imperial","Frango ao Pesto","Corn & Bacon","Marguerita Especial","Mussarela","Lombinho com Catupiry","Pepperoni com Catupiry","Pepperoni Supremo","Chocolate Meio a Meio"];
 
 // ── Padronização de nomes (EXATA) ──
 // Compara o nome sem acentos, maiúsculas, espaços extras e caracteres invisíveis com a lista SABS e com as variantes abaixo.
-// Nome que não casa exatamente fica como veio (ex.: "1/2 Calabresa e 1/2 Marguerita", "Atum Especial").
+// Nome que não casa exatamente fica como veio (ex.: "Atum Especial"). Meio a meio é dividido antes, em divideMeio().
 // Variantes conhecidas: ['nome como vem', 'nome final da lista SABS'] (comparação sem acento/maiúsculas).
 const SABOR_VARIANTES=[
   ['Calabresitta - A Mais Pedida','Calabresitta'],
@@ -667,7 +675,7 @@ async function load(){
             tamanho:r.c[5]?.v||'',tipo:r.c[6]?.v||'',
             qtd:parseFloat(r.c[7]?.v||0),id:String(r.c[8]?.v||'')
           };
-          if (d.sabor && d.qtd > 0 && !ignorarSabor(d.sabor,'Pituba')) RAW.push(d);
+          for (const p of divideMeio(d, r.c[4]?.v)) if (p.sabor && p.qtd > 0 && !ignorarSabor(p.sabor,'Pituba')) RAW.push(p);
         }
         idx = end;
         const pct = Math.round(idx/totalRows*100);
@@ -726,7 +734,7 @@ async function load(){
             qtd:parseFloat(r.c[7]?.v||0),id:String(r.c[8]?.v||''),unidade:un
           };
           // ignora cabeçalho e linhas inválidas (data fora do formato, sem sabor ou sem quantidade)
-          if(/^\d{4}-\d{2}-\d{2}$/.test(d.data)&&d.sabor&&d.qtd>0&&!ignorarSabor(d.sabor,un))lst.push(d);
+          if(/^\d{4}-\d{2}-\d{2}$/.test(d.data))for(const p of divideMeio(d,r.c[4]?.v))if(p.sabor&&p.qtd>0&&!ignorarSabor(p.sabor,un))lst.push(p);
         });
         if(!lst.length)throw new Error('nenhuma linha válida (aba ausente ou vazia)');
         console.log(aba+':',lst.length,'registros');
