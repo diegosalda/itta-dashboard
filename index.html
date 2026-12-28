@@ -270,6 +270,7 @@ tr:hover td{background:rgba(255,255,255,.02)}
       <div class="nav-item" onclick="goPage('canais',this)"><span class="nav-icon">📊</span>Canais</div>
       <div class="nav-sec">Dados</div>
       <div class="nav-item" onclick="goPage('financeiro',this)"><span class="nav-icon">💰</span>Financeiro</div>
+      <div class="nav-item" id="navProjecao" style="display:none" onclick="goPage('projecao',this)"><span class="nav-icon">🔮</span>Projeção</div>
       <div class="nav-item" onclick="goPage('dre',this)"><span class="nav-icon">📈</span>DRE</div>
       <div class="nav-item" onclick="goPage('tabela',this)"><span class="nav-icon">📋</span>Tabela completa</div>
       <div class="nav-item" id="navUsuarios" style="display:none" onclick="goPage('usuarios',this)"><span class="nav-icon">👤</span>Usuários</div>
@@ -378,6 +379,31 @@ const DADOS_POR_MODULO={
   dre:                ['Pituba'],
   canais:             ['Pituba','Alphaville','Vilas'],
 };
+// ── Projeção do mês: listas fáceis de editar ──
+// FECHAMENTOS: dias em que cada loja ficou (ou vai ficar) fechada. Saem da média e, no mês corrente, valem ZERO na projeção.
+const FECHAMENTOS={
+  Pituba:    ['2025-08-25','2025-09-08','2025-10-22','2025-12-24','2025-12-31','2026-06-23','2026-12-24','2026-12-31'],
+  Alphaville:['2026-09-14','2026-09-15','2026-09-16','2026-09-17','2026-12-24','2026-12-31'],
+  Vilas:     ['2026-12-24','2026-12-31'],
+};
+// FERIADOS: nacionais + Bahia/Salvador (inclui Carnaval, Sexta Santa e Corpus Christi). 'AAAA-MM-DD':'nome'.
+const FERIADOS={
+  '2025-01-01':'Confraternização Universal','2025-03-03':'Carnaval (segunda)','2025-03-04':'Carnaval (terça)',
+  '2025-04-18':'Sexta-feira Santa','2025-04-21':'Tiradentes','2025-05-01':'Dia do Trabalho','2025-06-19':'Corpus Christi',
+  '2025-06-24':'São João','2025-07-02':'Independência da Bahia','2025-09-07':'Independência do Brasil',
+  '2025-10-12':'Nossa Senhora Aparecida','2025-11-02':'Finados','2025-11-15':'Proclamação da República',
+  '2025-11-20':'Consciência Negra','2025-12-08':'N. Sra. da Conceição da Praia','2025-12-25':'Natal',
+  '2026-01-01':'Confraternização Universal','2026-02-16':'Carnaval (segunda)','2026-02-17':'Carnaval (terça)',
+  '2026-04-03':'Sexta-feira Santa','2026-04-21':'Tiradentes','2026-05-01':'Dia do Trabalho','2026-06-04':'Corpus Christi',
+  '2026-06-24':'São João','2026-07-02':'Independência da Bahia','2026-09-07':'Independência do Brasil',
+  '2026-10-12':'Nossa Senhora Aparecida','2026-11-02':'Finados','2026-11-15':'Proclamação da República',
+  '2026-11-20':'Consciência Negra','2026-12-08':'N. Sra. da Conceição da Praia','2026-12-25':'Natal',
+  '2027-01-01':'Confraternização Universal','2027-02-08':'Carnaval (segunda)','2027-02-09':'Carnaval (terça)',
+  '2027-03-26':'Sexta-feira Santa','2027-04-21':'Tiradentes','2027-05-01':'Dia do Trabalho','2027-05-27':'Corpus Christi',
+  '2027-06-24':'São João','2027-07-02':'Independência da Bahia','2027-09-07':'Independência do Brasil',
+  '2027-10-12':'Nossa Senhora Aparecida','2027-11-02':'Finados','2027-11-15':'Proclamação da República',
+  '2027-11-20':'Consciência Negra','2027-12-08':'N. Sra. da Conceição da Praia','2027-12-25':'Natal',
+};
 // ── Unificação de nomes de sabores (vale para a leitura de TODAS as unidades; as planilhas não mudam) ──
 // Roda antes do norm(). Para acrescentar uma regra, adicione uma linha em SABOR_REGRAS:
 //   ['nome como vem na planilha', 'nome final']   → comparação exata, sem diferenciar maiúsculas/minúsculas
@@ -466,7 +492,7 @@ function unidadesPermitidas(){
 function podeVerModulo(p){
   const u=usuarioAtual();
   if(!u)return true;
-  if(p==='usuarios')return ehGestor(u);
+  if(p==='usuarios'||p==='projecao')return ehGestor(u); // Projeção: só GESTOR por enquanto
   if(ehGestor(u))return true;
   return !!(u.modulos&&u.modulos[p]===true);
 }
@@ -536,7 +562,7 @@ function parseVendasUnidade(rows,unidade){
 // Sidebar
 function toggleSb(){document.getElementById('sb').classList.toggle('open');document.getElementById('ov').classList.toggle('show');}
 function closeSb(){document.getElementById('sb').classList.remove('open');document.getElementById('ov').classList.remove('show');}
-const TITULOS_PAG={overview:'Visão geral',analytics:'Visão geral',sabores:'Sabores',horarios:'Horários',dias:'Dias da semana',bairros:'Bairros',clientes:'Clientes',cupons:'Cupons',adicionais:'Adicionais',tabela:'Tabela completa',financeiro:'Financeiro',dre:'DRE',usuarios:'Gestão de Usuários',semanas:'Semanas do Mês',canais:'Canais'};
+const TITULOS_PAG={overview:'Visão geral',analytics:'Visão geral',sabores:'Sabores',horarios:'Horários',dias:'Dias da semana',bairros:'Bairros',clientes:'Clientes',cupons:'Cupons',adicionais:'Adicionais',tabela:'Tabela completa',financeiro:'Financeiro',dre:'DRE',usuarios:'Gestão de Usuários',semanas:'Semanas do Mês',canais:'Canais',projecao:'Projeção do mês'};
 function goPage(p,el){if(!podeVerModulo(p))return;PAGE=p;document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));el.classList.add('active');document.getElementById('pttl').textContent=TITULOS_PAG[p]||p;closeSb();aplicar();}
 
 // Dias chips
@@ -1124,6 +1150,7 @@ function aplicar(){
     else if(PAGE==='semanas'){pgSemanas();return;}
     else if(PAGE==='canais'){pgCanais(i,f,ci,cf);return;}
     else if(PAGE==='usuarios'){pgUsuarios();return;}
+    else if(PAGE==='projecao'){pgProjecao();return;}
     // Aviso de dados parciais (módulos que ainda usam apenas dados da Pituba)
     if(!soPituba()&&['sabores','horarios','dias','bairros','clientes','cupons','adicionais','tabela'].includes(PAGE)){
       const mcEl=document.getElementById('mc');if(mcEl)mcEl.insertAdjacentHTML('afterbegin',avisoParcialHTML(PAGE));
@@ -3295,6 +3322,132 @@ function pgSemanas(){
 
   html+='</div>';
   mc.innerHTML=html;
+}
+
+// ================================================================
+// Projeção do mês (só GESTOR). Listas FECHAMENTOS e FERIADOS ficam no topo do código.
+// Por unidade: realizado (dia 1 até ontem) + dias restantes (hoje até o fim do mês), cada um valendo a média do seu
+// dia da semana nos últimos 3 meses fechados. Fora da média: feriados de seg a sex, vésperas desses feriados, fechamentos e
+// dias sem venda. Nos dias restantes: fechamento = zero; feriado de seg a sex = mesmo dia do ano anterior (sem esse dia, média do dia da semana).
+const PRJ_DIAS=['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
+const PRJ_ORDEM=[1,2,3,4,5,6,0]; // seg → dom
+function prjData(s){return new Date(s+'T12:00:00');}
+function prjMaisDias(s,n){const d=prjData(s);d.setDate(d.getDate()+n);return ds(d);}
+function prjDiaSem(s){return prjData(s).getDay();}
+function prjFimSemana(s){const w=prjDiaSem(s);return w===0||w===6;}
+function fdS(s){return s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4);}
+// porDia = {'AAAA-MM-DD': faturamento sem cancelados}; hoje = 'AAAA-MM-DD'
+function projecaoUnidade(un,porDia,hoje){
+  const fech=new Set(FECHAMENTOS[un]||[]);
+  const [y,m]=hoje.split('-').map(Number);
+  const ini=y+'-'+p2(m)+'-01';
+  const fim=ds(new Date(y,m,0));
+  const ontem=prjMaisDias(hoje,-1);
+  // 1. Realizado: dia 1 até ontem (hoje não entra)
+  let realizado=0,diasRealizados=0;
+  for(let d=ini;d<=ontem;d=prjMaisDias(d,1)){realizado+=porDia[d]||0;diasRealizados++;}
+  // 2. Média por dia da semana: últimos 3 meses fechados
+  const jIni=ds(new Date(y,m-4,1)),jFim=ds(new Date(y,m-1,0));
+  const soma=[0,0,0,0,0,0,0],qtd=[0,0,0,0,0,0,0],excluidos=[];
+  for(let d=jIni;d<=jFim;d=prjMaisDias(d,1)){
+    let motivo='';
+    if(fech.has(d))motivo='loja fechada';
+    else if(FERIADOS[d]&&!prjFimSemana(d))motivo='feriado ('+FERIADOS[d]+')';
+    else if(FERIADOS[prjMaisDias(d,1)]&&!prjFimSemana(prjMaisDias(d,1)))motivo='véspera de feriado ('+FERIADOS[prjMaisDias(d,1)]+')'; // só véspera de feriado de seg a sex
+    else if(!(porDia[d]>0))motivo='sem venda';
+    if(motivo){excluidos.push({data:d,motivo});continue;}
+    const w=prjDiaSem(d);soma[w]+=porDia[d];qtd[w]++;
+  }
+  const media=soma.map((s,w)=>qtd[w]?s/qtd[w]:0);
+  // 3/4. Dias restantes: hoje até o fim do mês
+  const restantes=[],faltam=[0,0,0,0,0,0,0];
+  for(let d=hoje;d<=fim;d=prjMaisDias(d,1)){
+    const w=prjDiaSem(d);let valor,regra,especial=true;
+    if(fech.has(d)){valor=0;regra='loja fechada';}
+    else if(FERIADOS[d]&&!prjFimSemana(d)){
+      const ant=(y-1)+d.slice(4);
+      if(porDia[ant]>0&&!(FECHAMENTOS[un]||[]).includes(ant)){valor=porDia[ant];regra=FERIADOS[d]+': mesmo dia de '+(y-1);}
+      else{valor=media[w];regra=FERIADOS[d]+': sem '+fdS(ant)+', usa média de '+PRJ_DIAS[w].toLowerCase();}
+    }
+    else{valor=media[w];regra='média de '+PRJ_DIAS[w].toLowerCase();especial=false;}
+    faltam[w]++;
+    restantes.push({data:d,w,valor,regra,especial});
+  }
+  const somaRest=restantes.reduce((s,r)=>s+r.valor,0);
+  // Mês anterior fechado
+  const aIni=ds(new Date(y,m-2,1)),aFim=ds(new Date(y,m-1,0));
+  let mesAnt=0;for(let d=aIni;d<=aFim;d=prjMaisDias(d,1))mesAnt+=porDia[d]||0;
+  return{un,ini,fim,ontem,realizado,diasRealizados,porDiaSimples:diasRealizados?realizado/diasRealizados:0,
+    janela:{ini:jIni,fim:jFim},media,qtd,excluidos,restantes,faltam,somaRest,projecao:realizado+somaRest,mesAnt,mesAntIni:aIni};
+}
+function pgProjecao(){
+  const mc=document.getElementById('mc');
+  if(!ehGestor()){mc.innerHTML='<div style="padding:40px;text-align:center;color:var(--txt3)">Acesso restrito.</div>';return;}
+  if(!VHIST_ALL.length){mc.innerHTML='<div class="loading"><div class="spin"></div>Aguardando dados...</div>';return;}
+  const MESES_PT=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  const hoje=ds(new Date());
+  const uns=unidadesPermitidas().filter(u=>!UNIDADES_ERRO.includes(u));
+  const R=uns.map(un=>{
+    const pd={};
+    VHIST_ALL.forEach(v=>{if(v.unidade===un&&v.data&&!v.cancelado)pd[v.data]=(pd[v.data]||0)+(v.valor||0);});
+    return projecaoUnidade(un,pd,hoje);
+  });
+  if(!R.length){mc.innerHTML='<div class="loading" style="color:var(--txt3)">Sem dados de vendas para projetar.</div>';return;}
+  const r0=R[0];
+  const mesNome=m=>MESES_PT[+m.slice(5,7)-1]+'/'+m.slice(0,4);
+  const soma=k=>R.reduce((s,r)=>s+r[k],0);
+  const T={un:'Total das '+R.length,realizado:soma('realizado'),projecao:soma('projecao'),mesAnt:soma('mesAnt'),diasRealizados:r0.diasRealizados,
+    media:[0,1,2,3,4,5,6].map(w=>R.reduce((s,r)=>s+r.media[w],0)),somaRest:soma('somaRest')};
+  T.porDiaSimples=T.diasRealizados?T.realizado/T.diasRealizados:0;
+  const fR0=n=>'R$ '+Math.round(n||0).toLocaleString('pt-BR');
+  const varPct=(a,b)=>b?((a-b)/b*100).toFixed(1):null;
+  const cor=['red','blue','purple','teal'];
+  const cards=R.concat([T]).map((r,i)=>{
+    const dv=varPct(r.projecao,r.mesAnt);
+    return '<div class="mc '+(R.length>1&&i===R.length?'teal':cor[i%3])+'">'+
+      '<div class="mc-lbl">'+escH(r.un)+'</div>'+
+      '<div style="font-size:10px;color:var(--txt3);margin-bottom:2px">Projeção do mês</div>'+
+      '<div class="mc-val">'+fR0(r.projecao)+'</div>'+
+      '<div class="mc-comp">'+badge(dv)+'<span class="mc-ct">vs '+mesNome(r0.mesAntIni)+' ('+fR0(r.mesAnt)+')</span></div>'+
+      '<div style="margin-top:12px;font-size:11px;color:var(--txt2);line-height:1.7">'+
+        'Realizado até '+fd(prjData(r0.ontem))+': <b style="color:var(--txt)">'+fR0(r.realizado)+'</b><br>'+
+        'Falta entrar (estimado): <b style="color:var(--txt)">'+fR0(r.somaRest)+'</b><br>'+
+        '<span style="color:var(--txt3)">Faturamento por dia (só referência): '+fR0(r.porDiaSimples)+' · realizado ÷ '+r.diasRealizados+' dias</span>'+
+      '</div></div>';
+  }).join('');
+  const thUn=R.map(r=>'<th style="text-align:right">'+escH(r.un)+'</th>').join('')+(R.length>1?'<th style="text-align:right">Total</th>':'');
+  const linhasMedia=PRJ_ORDEM.map(w=>'<tr><td>'+PRJ_DIAS[w]+'</td>'+
+    R.map(r=>'<td style="text-align:right">'+fR0(r.media[w])+' <span style="color:var(--txt3);font-size:10px">('+r.qtd[w]+' dias)</span></td>').join('')+
+    (R.length>1?'<td style="text-align:right;font-weight:700">'+fR0(T.media[w])+'</td>':'')+
+    '<td style="text-align:center;font-weight:700">'+r0.faltam[w]+'</td></tr>').join('');
+  const linhasRest=r0.restantes.map((x,k)=>{
+    const vals=R.map(r=>r.restantes[k]);
+    const nota=[...new Set(vals.filter(v=>v.especial).map(v=>v.regra))];
+    return '<tr><td>'+fd(prjData(x.data))+(x.data===hoje?' <span style="color:var(--txt3);font-size:10px">(hoje)</span>':'')+'</td><td>'+PRJ_DIAS[x.w]+'</td>'+
+      vals.map(v=>'<td style="text-align:right'+(v.especial?';color:var(--orange)':'')+'">'+fR0(v.valor)+'</td>').join('')+
+      (R.length>1?'<td style="text-align:right;font-weight:700">'+fR0(vals.reduce((s,v)=>s+v.valor,0))+'</td>':'')+
+      '<td style="font-size:10px;color:var(--txt3)">'+escH(nota.join(' · '))+'</td></tr>';
+  }).join('');
+  // Dias fora da média: junta as unidades com o mesmo dia e motivo
+  const exc={};
+  R.forEach(r=>r.excluidos.forEach(e=>{const k=e.data+'|'+e.motivo;(exc[k]=exc[k]||{...e,uns:[]}).uns.push(r.un);}));
+  const linhasExc=Object.values(exc).sort((a,b)=>a.data.localeCompare(b.data)).map(e=>
+    '<tr><td>'+fdS(e.data)+'</td><td>'+PRJ_DIAS[prjDiaSem(e.data)]+'</td><td>'+escH(e.motivo)+'</td><td>'+(e.uns.length===R.length?'todas':escH(listaUnidadesTxt(e.uns)))+'</td></tr>').join('');
+  const aviso=UNIDADES_ERRO.length?'<div class="un-aviso">⚠️ Sem dados de vendas de '+escH(listaUnidadesTxt(UNIDADES_ERRO))+': fora da projeção.</div>':'';
+  mc.innerHTML=aviso+
+    '<div class="card" style="margin-bottom:14px;font-size:12px;color:var(--txt2);line-height:1.6">'+
+      '<b style="color:var(--txt)">Projeção de '+mesNome(r0.ini)+'</b> · faturamento sem cancelados.<br>'+
+      'Realizado = dia 1 até ontem ('+fd(prjData(r0.ontem))+'). Hoje entra como estimativa. '+
+      'Cada dia que falta vale a média do seu dia da semana em '+fdS(r0.janela.ini)+' a '+fdS(r0.janela.fim)+'.<br>'+
+      '<span style="color:var(--txt3)">Esta tela não usa o filtro de período nem o seletor de unidades.</span></div>'+
+    '<div class="metrics">'+cards+'</div>'+
+    '<div class="card" style="margin-bottom:14px"><div class="card-hdr"><div><div class="card-ttl">Média por dia da semana</div><div class="card-sub">'+fdS(r0.janela.ini)+' a '+fdS(r0.janela.fim)+' · entre parênteses, quantos dias entraram na média</div></div></div>'+
+      '<div class="tw"><table><thead><tr><th>Dia</th>'+thUn+'<th style="text-align:center">Faltam no mês</th></tr></thead><tbody>'+linhasMedia+'</tbody></table></div></div>'+
+    '<div class="card" style="margin-bottom:14px"><div class="card-hdr"><div><div class="card-ttl">Dias que faltam</div><div class="card-sub">Valor estimado de cada dia · em laranja, dias com regra especial</div></div></div>'+
+      '<div class="tw"><table><thead><tr><th>Data</th><th>Dia</th>'+thUn+'<th>Regra</th></tr></thead><tbody>'+linhasRest+'</tbody></table></div></div>'+
+    '<div class="card"><div class="card-hdr"><div><div class="card-ttl">Dias fora da média</div><div class="card-sub">Feriados de seg a sex, vésperas desses feriados, lojas fechadas e dias sem venda</div></div></div>'+
+      (linhasExc?'<div class="tw"><table><thead><tr><th>Data</th><th>Dia</th><th>Motivo</th><th>Unidades</th></tr></thead><tbody>'+linhasExc+'</tbody></table></div>':'<div style="font-size:12px;color:var(--txt3)">Nenhum dia excluído.</div>')+
+    '</div>';
 }
 
 const _origFazerLogin = window.fazerLogin;
