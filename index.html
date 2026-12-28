@@ -3500,6 +3500,135 @@ function pgProjecao(){
     '<div class="card"><div class="card-hdr"><div><div class="card-ttl">Dias fora da média</div><div class="card-sub">Feriados de seg a sex, vésperas desses feriados, dias atípicos, lojas fechadas e dias sem venda</div></div></div>'+
       (linhasExc?'<div class="tw"><table><thead><tr><th>Data</th><th>Dia</th><th>Motivo</th><th>Unidades</th></tr></thead><tbody>'+linhasExc+'</tbody></table></div>':'<div style="font-size:12px;color:var(--txt3)">Nenhum dia excluído.</div>')+
     '</div>';
+  // Seção Projetado x Realizado (abaixo da projeção do mês)
+  mc.insertAdjacentHTML('beforeend','<div id="prjPxR"></div>');
+  PRJ_PXR=prjPxRDados(porUn,hoje);
+  renderPxR();
+}
+// ── Projeção: seção "Projetado x Realizado" ──
+// O projetado de cada mês é a projeção feita como se fosse o dia 1 do mês, só com vendas ANTERIORES ao dia 1
+// (nenhuma venda do próprio mês entra). Diferença = realizado − projetado; diferença % = diferença ÷ projetado.
+let PRJ_LOJA='Total'; // loja escolhida no seletor da seção
+let PRJ_PXR=null;     // dados da seção, montados em pgProjecao()
+function prjCorta(porUn,lim){const o={};for(const un in porUn){o[un]={};for(const k in porUn[un])if(k<lim)o[un][k]=porUn[un][k];}return o;}
+// Loja com 3 meses completos de histórico antes do mês (primeira venda até o 7º dia do 1º mês da janela)
+function prjTemHistorico(porDia,mes1){
+  const [y,m]=mes1.split('-').map(Number);
+  const jIni=ds(new Date(y,m-4,1));
+  const primeira=Object.keys(porDia).reduce((a,k)=>porDia[k]>0&&k<a?k:a,'9999');
+  return primeira<=prjMaisDias(jIni,6);
+}
+// Mês inteiro projetado no dia 1 (mes1 = 'AAAA-MM-01'), com o realizado de cada dia
+function prjMesNoDia1(porUn,mes1){
+  return projecaoMes(prjCorta(porUn,mes1),mes1).map(p=>{
+    const pd=porUn[p.un]||{},fech=new Set(FECHAMENTOS[p.un]||[]);
+    return{un:p.un,historico:prjTemHistorico(pd,mes1),projecao:p.projecao,
+      dias:p.restantes.map(x=>({data:x.data,w:x.w,proj:x.valor,real:pd[x.data]||0,fechada:fech.has(x.data)}))};
+  });
+}
+// Dados da seção: mês atual + últimos 6 meses fechados, por loja
+function prjPxRDados(porUn,hoje){
+  const [y,m]=hoje.split('-').map(Number);
+  const atual=prjMesNoDia1(porUn,ds(new Date(y,m-1,1)));
+  const passados=[];
+  for(let k=6;k>=1;k--){
+    const mes1=ds(new Date(y,m-1-k,1));
+    passados.push({mes1,lojas:prjMesNoDia1(porUn,mes1).map(L=>({un:L.un,historico:L.historico,proj:L.projecao,real:L.dias.reduce((s,d)=>s+d.real,0)}))});
+  }
+  return{hoje,atual,passados};
+}
+// Junta as lojas num "Total" (dia a dia ou mês a mês)
+function prjSomaDias(lojas){
+  return lojas[0].dias.map((d,i)=>({data:d.data,w:d.w,proj:lojas.reduce((s,L)=>s+L.dias[i].proj,0),real:lojas.reduce((s,L)=>s+L.dias[i].real,0),
+    fechadas:lojas.filter(L=>L.dias[i].fechada).map(L=>L.un)}));
+}
+function renderPxR(){
+  const el=document.getElementById('prjPxR');
+  if(!el||!PRJ_PXR)return;
+  const {hoje,atual,passados}=PRJ_PXR;
+  const uns=atual.map(L=>L.un);
+  if(PRJ_LOJA!=='Total'&&!uns.includes(PRJ_LOJA))PRJ_LOJA='Total';
+  const total=PRJ_LOJA==='Total'&&uns.length>1;
+  const loja=total?null:(atual.find(L=>L.un===PRJ_LOJA)||atual[0]);
+  const MESES_PT=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  const mesNome=s=>MESES_PT[+s.slice(5,7)-1]+'/'+s.slice(0,4);
+  const fR0=n=>'R$ '+Math.round(n||0).toLocaleString('pt-BR');
+  const pct=(r,p)=>p?(r-p)/p*100:null;
+  const fPct=v=>v===null?'—':(v>0?'+':'')+v.toFixed(1).replace('.',',')+'%';
+  const corDif=v=>v>0?'var(--green)':v<0?'var(--r)':'var(--txt2)';
+  const difCel=(r,p)=>{const d=r-p,v=pct(r,p);return '<td style="text-align:right;color:'+corDif(d)+';font-weight:600">'+(d>0?'+':d<0?'−':'')+fR0(Math.abs(d))+'</td><td style="text-align:right;color:'+corDif(d)+';font-weight:600">'+fPct(v)+'</td>';};
+  // Seletor de loja
+  const opcoes=(uns.length>1?['Total']:[]).concat(uns);
+  const seletor='<select onchange="PRJ_LOJA=this.value;renderPxR()" style="font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid var(--border2);background:var(--bg3);color:var(--txt);font-family:inherit">'+
+    opcoes.map(o=>'<option value="'+escH(o)+'"'+(o===(total?'Total':loja.un)?' selected':'')+'>'+escH(o==='Total'?'Total das '+uns.length:o)+'</option>').join('')+'</select>';
+  // Parte 1: mês atual
+  const dias=total?prjSomaDias(atual):loja.dias.map(d=>({...d,fechadas:d.fechada?[loja.un]:[]}));
+  const fechados=dias.filter(d=>d.data<hoje);
+  const pA=fechados.reduce((s,d)=>s+d.proj,0),rA=fechados.reduce((s,d)=>s+d.real,0),dA=rA-pA,vA=pct(rA,pA);
+  const ontem=prjMaisDias(hoje,-1),mes1=dias[0].data;
+  const resumo=fechados.length?
+    '<div class="metrics" style="margin-bottom:14px">'+
+      '<div class="mc purple"><div class="mc-lbl">Projetado (01 a '+fd(prjData(ontem))+')</div><div class="mc-val">'+fR0(pA)+'</div></div>'+
+      '<div class="mc blue"><div class="mc-lbl">Realizado (01 a '+fd(prjData(ontem))+')</div><div class="mc-val">'+fR0(rA)+'</div></div>'+
+      '<div class="mc '+(dA>=0?'green':'red')+'"><div class="mc-lbl">Diferença</div><div class="mc-val">'+(dA>0?'+':dA<0?'−':'')+fR0(Math.abs(dA))+'</div></div>'+
+      '<div class="mc '+(dA>=0?'green':'red')+'"><div class="mc-lbl">Diferença %</div><div class="mc-val">'+fPct(vA)+'</div><div class="mc-comp"><span class="mc-ct">'+(dA>=0?'vendeu acima do projetado':'vendeu abaixo do projetado')+'</span></div></div>'+
+    '</div>':'<div style="font-size:12px;color:var(--txt3);margin-bottom:14px">Hoje é dia 1: ainda não há dias fechados no mês.</div>';
+  const marca=(d)=>{
+    const t=[];
+    if(d.fechadas.length)t.push(['loja fechada'+(total&&d.fechadas.length<uns.length?' ('+listaUnidadesTxt(d.fechadas)+')':''),'var(--txt3)']);
+    if(FERIADOS[d.data])t.push([FERIADOS[d.data],'var(--orange)']);
+    if(DIAS_ATIPICOS[d.data])t.push(['dia atípico','var(--purple)']);
+    return t.map(([x,c])=>' <span style="font-size:9px;font-weight:600;color:'+c+';border:1px solid currentColor;border-radius:8px;padding:1px 6px;white-space:nowrap">'+escH(x)+'</span>').join('');
+  };
+  const linhasDia=dias.map(d=>{
+    const fut=d.data>=hoje;
+    return '<tr'+(fut?' style="opacity:.6"':'')+'><td style="white-space:nowrap">'+fd(prjData(d.data))+(d.data===hoje?' <span style="color:var(--txt3);font-size:10px">(hoje)</span>':'')+'</td><td>'+PRJ_DIAS[d.w]+marca(d)+'</td>'+
+      '<td style="text-align:right">'+fR0(d.proj)+'</td>'+
+      (fut?'<td style="text-align:right;color:var(--txt3)">—</td><td style="text-align:right;color:var(--txt3)">—</td><td style="text-align:right;color:var(--txt3)">—</td>':'<td style="text-align:right">'+fR0(d.real)+'</td>'+difCel(d.real,d.proj))+'</tr>';
+  }).join('');
+  // Parte 2: últimos 6 meses fechados
+  const meses=passados.map(P=>{
+    if(total){const ok=P.lojas.every(L=>L.historico);return{mes1:P.mes1,historico:ok,proj:P.lojas.reduce((s,L)=>s+L.proj,0),real:P.lojas.reduce((s,L)=>s+L.real,0)};}
+    const L=P.lojas.find(x=>x.un===loja.un);return{mes1:P.mes1,historico:L.historico,proj:L.proj,real:L.real};
+  });
+  const comHist=meses.filter(x=>x.historico&&x.proj>0);
+  const pcts=comHist.map(x=>pct(x.real,x.proj));
+  const margem=pcts.length?pcts.reduce((s,v)=>s+Math.abs(v),0)/pcts.length:null;
+  const tend=pcts.length?pcts.reduce((s,v)=>s+v,0)/pcts.length:null;
+  const tendTxt=tend===null?'Sem meses com histórico para calcular.':Math.abs(tend)<0.5?'Costuma fechar em linha com a projeção.':
+    'Costuma fechar '+Math.abs(tend).toFixed(1).replace('.',',')+'% '+(tend>0?'acima':'abaixo')+' da projeção.';
+  const linhasMes=meses.map(x=>'<tr><td>'+mesNome(x.mes1)+'</td>'+(x.historico?
+    '<td style="text-align:right">'+fR0(x.proj)+'</td><td style="text-align:right">'+fR0(x.real)+'</td>'+difCel(x.real,x.proj):
+    '<td colspan="4" style="color:var(--txt3)">sem histórico'+(x.real?' · realizado '+fR0(x.real):'')+'</td>')+'</tr>').join('');
+  el.innerHTML=
+    '<div class="card" style="margin:14px 0">'+
+      '<div class="card-hdr" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><div class="card-ttl">Projetado x Realizado</div>'+
+      '<div class="card-sub">Projetado = projeção feita no dia 1 de cada mês, só com vendas anteriores a ele · verde: vendeu acima · vermelho: vendeu abaixo</div></div>'+seletor+'</div>'+
+      '<div style="font-size:13px;font-weight:700;color:var(--txt);margin:6px 0 10px">'+mesNome(mes1).replace(/^./,c=>c.toUpperCase())+' (mês atual)</div>'+
+      resumo+
+      '<canvas id="prjChart" height="170"></canvas>'+
+      '<div class="tw" style="margin-top:14px"><table><thead><tr><th>Data</th><th>Dia</th><th style="text-align:right">Projetado</th><th style="text-align:right">Realizado</th><th style="text-align:right">Diferença</th><th style="text-align:right">%</th></tr></thead><tbody>'+linhasDia+'</tbody></table></div>'+
+    '</div>'+
+    '<div class="card">'+
+      '<div class="card-hdr"><div><div class="card-ttl">Últimos 6 meses fechados</div><div class="card-sub">Meses passados foram recalculados com a regra atual.'+(total?' No Total entram só meses em que as '+uns.length+' lojas têm histórico.':'')+'</div></div></div>'+
+      '<div class="metrics" style="grid-template-columns:repeat(2,1fr);margin-bottom:14px">'+
+        '<div class="mc teal"><div class="mc-lbl">Margem de erro média</div><div class="mc-val">'+(margem===null?'—':margem.toFixed(1).replace('.',',')+'%')+'</div><div class="mc-comp"><span class="mc-ct">média das diferenças %, sem o sinal · '+comHist.length+' '+(comHist.length===1?'mês':'meses')+'</span></div></div>'+
+        '<div class="mc '+(tend===null||Math.abs(tend)<0.5?'teal':tend>0?'green':'red')+'"><div class="mc-lbl">Tendência</div><div class="mc-val">'+(tend===null?'—':fPct(tend))+'</div><div class="mc-comp"><span class="mc-ct">'+tendTxt+'</span></div></div>'+
+      '</div>'+
+      '<div class="tw"><table><thead><tr><th>Mês</th><th style="text-align:right">Projetado no dia 1</th><th style="text-align:right">Realizado</th><th style="text-align:right">Diferença</th><th style="text-align:right">%</th></tr></thead><tbody>'+linhasMes+'</tbody></table></div>'+
+    '</div>';
+  // Gráfico: barras = realizado (até ontem), linha = projetado (mês inteiro)
+  dC('prjChart');
+  const cv=document.getElementById('prjChart');
+  if(cv&&typeof Chart!=='undefined'){
+    CHARTS['prjChart']=new Chart(cv.getContext('2d'),{
+      data:{labels:dias.map(d=>fd(prjData(d.data))),datasets:[
+        {type:'line',label:'Projetado',data:dias.map(d=>Math.round(d.proj)),borderColor:'#a855f7',borderDash:[5,3],borderWidth:2,pointRadius:2,pointBackgroundColor:'#a855f7',tension:.3,backgroundColor:'transparent',order:1},
+        {type:'bar',label:'Realizado',data:dias.map(d=>d.data<hoje?Math.round(d.real):null),backgroundColor:dias.map(d=>d.real>=d.proj?'rgba(34,197,94,0.75)':'rgba(224,53,53,0.7)'),borderRadius:5,order:2}
+      ]},
+      options:{...CO,plugins:{...CO.plugins,tooltip:{callbacks:{label:c=>c.dataset.label+': '+(c.raw===null?'—':fR0(c.raw))}}}}
+    });
+  }
 }
 
 const _origFazerLogin = window.fazerLogin;
