@@ -3394,7 +3394,8 @@ function prjFator(un,porDia,nome,ano){
   return{fator:porDia[d]/M.mediaGeral,data:d,fat:porDia[d],base:M.mediaGeral,diaSem:w,tipo:'média geral'};
 }
 // Projeção do mês corrente. porUn = {unidade:{'AAAA-MM-DD': faturamento sem cancelados}}; hoje = 'AAAA-MM-DD'.
-function projecaoMes(porUn,hoje){
+// ajustes (opcional) = {unidade:{ajuste:0.12,...}}: cada dia restante × (1 + ajuste). Sem ajustes = projeção SEM ajuste.
+function projecaoMes(porUn,hoje,ajustes){
   const uns=Object.keys(porUn);
   const [y,m]=hoje.split('-').map(Number);
   const ini=y+'-'+p2(m)+'-01',fim=ds(new Date(y,m,0)),ontem=prjMaisDias(hoje,-1);
@@ -3422,16 +3423,64 @@ function projecaoMes(porUn,hoje){
         else{curta='sem histórico';regra=nome+': sem histórico, média normal';}
         if(fator!==null)valor=base*fator;
       }
+      const valorBase=valor;
+      valor=valorBase*(1+((ajustes&&ajustes[un]&&ajustes[un].ajuste)||0)); // loja fechada continua zero
       faltam[w]++;
-      restantes.push({data:d,w,valor,regra,curta,especial,fator,evento:prjEvento(d)});
+      restantes.push({data:d,w,valor,valorBase,regra,curta,especial,fator,evento:prjEvento(d)});
     }
-    const somaRest=restantes.reduce((s,r)=>s+r.valor,0);
+    const somaRest=restantes.reduce((s,r)=>s+r.valor,0),somaRestBase=restantes.reduce((s,r)=>s+r.valorBase,0);
     // Mês anterior fechado
     const aIni=ds(new Date(y,m-2,1)),aFim=ds(new Date(y,m-1,0));
     let mesAnt=0;for(let d=aIni;d<=aFim;d=prjMaisDias(d,1))mesAnt+=porDia[d]||0;
     return{un,ini,fim,ontem,realizado,diasRealizados,porDiaSimples:diasRealizados?realizado/diasRealizados:0,
-      janela:M.janela,media:M.media,qtd:M.qtd,excluidos:M.excluidos,restantes,faltam,somaRest,projecao:realizado+somaRest,mesAnt,mesAntIni:aIni,fatores};
+      janela:M.janela,media:M.media,qtd:M.qtd,excluidos:M.excluidos,restantes,faltam,somaRest,projecao:realizado+somaRest,projecaoSemAjuste:realizado+somaRestBase,mesAnt,mesAntIni:aIni,fatores,
+      ajuste:(ajustes&&ajustes[un])||{ajuste:0,bruto:0,meses:[]}};
   });
+}
+// ── Ajuste de crescimento ──
+// ajuste da loja = média de (realizado ÷ projetado SEM ajuste no dia 1 − 1) dos 3 meses fechados antes do mês projetado,
+// só meses em que a loja tem histórico; com menos de 2 meses, zero. Limitado a ±20%. Sempre sobre a projeção SEM ajuste
+// (não acumula mês a mês) e só com vendas anteriores ao dia 1 do mês projetado.
+const PRJ_AJ_MESES=3,PRJ_AJ_MIN=2,PRJ_AJ_LIM=0.20;
+// Projeção SEM ajuste de um mês inteiro, feita no dia 1 só com vendas anteriores a ele (memo evita recalcular)
+function prjSemAjusteNoDia1(porUn,mes1,memo){
+  const k='s|'+mes1+'|'+Object.keys(porUn).join(',');
+  if(memo&&memo[k])return memo[k];
+  const r=projecaoMes(prjCorta(porUn,mes1),mes1);
+  if(memo)memo[k]=r;
+  return r;
+}
+// Ajuste de cada loja para o mês que começa em mes1 ('AAAA-MM-01')
+function prjAjustes(porUn,mes1,memo){
+  const base=prjCorta(porUn,mes1); // nenhuma venda do mês projetado entra no ajuste
+  const [y,m]=mes1.split('-').map(Number);
+  const out={};Object.keys(base).forEach(un=>{out[un]={ajuste:0,bruto:0,meses:[]};});
+  for(let k=PRJ_AJ_MESES;k>=1;k--){
+    const m1=ds(new Date(y,m-1-k,1)),fimM=ds(new Date(y,m-k,0));
+    prjSemAjusteNoDia1(base,m1,memo).forEach(p=>{
+      const pd=base[p.un];
+      if(!prjTemHistorico(pd,m1)||!(p.projecao>0))return;
+      let real=0;for(let d=m1;d<=fimM;d=prjMaisDias(d,1))real+=pd[d]||0;
+      out[p.un].meses.push({mes1:m1,pct:real/p.projecao-1});
+    });
+  }
+  for(const un in out){
+    const M=out[un].meses;
+    if(M.length>=PRJ_AJ_MIN){out[un].bruto=M.reduce((s,x)=>s+x.pct,0)/M.length;out[un].ajuste=Math.max(-PRJ_AJ_LIM,Math.min(PRJ_AJ_LIM,out[un].bruto));}
+  }
+  return out;
+}
+// Projeção com ajuste de crescimento
+function projecaoMesAjustada(porUn,hoje,memo){
+  const [y,m]=hoje.split('-').map(Number);
+  return projecaoMes(porUn,hoje,prjAjustes(porUn,ds(new Date(y,m-1,1)),memo));
+}
+// Texto simples do ajuste ("Inclui +12% de crescimento")
+function prjAjusteTxt(a){
+  if(!a||!a.meses||a.meses.length<PRJ_AJ_MIN)return 'Sem ajuste de crescimento (menos de '+PRJ_AJ_MIN+' meses com histórico)';
+  const v=Math.round(a.ajuste*100);
+  const lim=a.bruto!==a.ajuste?' (limitado a '+(v>0?'+':'')+v+'%)':'';
+  return v===0?'Sem ajuste de crescimento (meses anteriores fecharam em linha)':'Inclui '+(v>0?'+':'')+v+'% de '+(v>0?'crescimento':'queda')+lim;
 }
 function pgProjecao(){
   const mc=document.getElementById('mc');
@@ -3442,12 +3491,13 @@ function pgProjecao(){
   const uns=unidadesPermitidas().filter(u=>!UNIDADES_ERRO.includes(u));
   const porUn={};uns.forEach(un=>{porUn[un]={};});
   VHIST_ALL.forEach(v=>{if(porUn[v.unidade]&&v.data&&!v.cancelado)porUn[v.unidade][v.data]=(porUn[v.unidade][v.data]||0)+(v.valor||0);});
-  const R=uns.length?projecaoMes(porUn,hoje):[];
+  const memo={};
+  const R=uns.length?projecaoMesAjustada(porUn,hoje,memo):[];
   if(!R.length){mc.innerHTML='<div class="loading" style="color:var(--txt3)">Sem dados de vendas para projetar.</div>';return;}
   const r0=R[0];
   const mesNome=m=>MESES_PT[+m.slice(5,7)-1]+'/'+m.slice(0,4);
   const soma=k=>R.reduce((s,r)=>s+r[k],0);
-  const T={un:'Total das '+R.length,realizado:soma('realizado'),projecao:soma('projecao'),mesAnt:soma('mesAnt'),diasRealizados:r0.diasRealizados,
+  const T={un:'Total das '+R.length,realizado:soma('realizado'),projecao:soma('projecao'),projecaoSemAjuste:soma('projecaoSemAjuste'),mesAnt:soma('mesAnt'),diasRealizados:r0.diasRealizados,
     media:[0,1,2,3,4,5,6].map(w=>R.reduce((s,r)=>s+r.media[w],0)),somaRest:soma('somaRest')};
   T.porDiaSimples=T.diasRealizados?T.realizado/T.diasRealizados:0;
   const fR0=n=>'R$ '+Math.round(n||0).toLocaleString('pt-BR');
@@ -3463,6 +3513,8 @@ function pgProjecao(){
       '<div style="margin-top:12px;font-size:11px;color:var(--txt2);line-height:1.7">'+
         'Realizado até '+fd(prjData(r0.ontem))+': <b style="color:var(--txt)">'+fR0(r.realizado)+'</b><br>'+
         'Falta entrar (estimado): <b style="color:var(--txt)">'+fR0(r.somaRest)+'</b><br>'+
+        '<span style="color:var(--txt2)">'+(r.ajuste?escH(prjAjusteTxt(r.ajuste)):'Inclui o ajuste de crescimento de cada loja')+'</span><br>'+
+        '<span style="color:var(--txt3)">Sem o ajuste: '+fR0(r.projecaoSemAjuste)+'</span><br>'+
         '<span style="color:var(--txt3)">Faturamento por dia (só referência): '+fR0(r.porDiaSimples)+' · realizado ÷ '+r.diasRealizados+' dias</span>'+
       '</div></div>';
   }).join('');
@@ -3495,14 +3547,14 @@ function pgProjecao(){
     '<div class="metrics">'+cards+'</div>'+
     '<div class="card" style="margin-bottom:14px"><div class="card-hdr"><div><div class="card-ttl">Média por dia da semana</div><div class="card-sub">'+fdS(r0.janela.ini)+' a '+fdS(r0.janela.fim)+' · entre parênteses, quantos dias entraram na média</div></div></div>'+
       '<div class="tw"><table><thead><tr><th>Dia</th>'+thUn+'<th style="text-align:center">Faltam no mês</th></tr></thead><tbody>'+linhasMedia+'</tbody></table></div></div>'+
-    '<div class="card" style="margin-bottom:14px"><div class="card-hdr"><div><div class="card-ttl">Dias que faltam</div><div class="card-sub">Valor estimado de cada dia · em laranja, dias com regra especial: base × fator do mesmo evento no ano anterior (feriado: média geral; dia atípico: média do dia da semana)</div></div></div>'+
+    '<div class="card" style="margin-bottom:14px"><div class="card-hdr"><div><div class="card-ttl">Dias que faltam</div><div class="card-sub">Valor estimado de cada dia, já com o ajuste de crescimento · em laranja, dias com regra especial: base × fator do mesmo evento no ano anterior (feriado: média geral; dia atípico: média do dia da semana)</div></div></div>'+
       '<div class="tw"><table><thead><tr><th>Data</th><th>Dia</th>'+thUn+'<th>Regra</th></tr></thead><tbody>'+linhasRest+'</tbody></table></div></div>'+
     '<div class="card"><div class="card-hdr"><div><div class="card-ttl">Dias fora da média</div><div class="card-sub">Feriados de seg a sex, vésperas desses feriados, dias atípicos, lojas fechadas e dias sem venda</div></div></div>'+
       (linhasExc?'<div class="tw"><table><thead><tr><th>Data</th><th>Dia</th><th>Motivo</th><th>Unidades</th></tr></thead><tbody>'+linhasExc+'</tbody></table></div>':'<div style="font-size:12px;color:var(--txt3)">Nenhum dia excluído.</div>')+
     '</div>';
   // Seção Projetado x Realizado (abaixo da projeção do mês)
   mc.insertAdjacentHTML('beforeend','<div id="prjPxR"></div>');
-  PRJ_PXR=prjPxRDados(porUn,hoje);
+  PRJ_PXR=prjPxRDados(porUn,hoje,memo);
   renderPxR();
 }
 // ── Projeção: seção "Projetado x Realizado" ──
@@ -3519,21 +3571,21 @@ function prjTemHistorico(porDia,mes1){
   return primeira<=prjMaisDias(jIni,6);
 }
 // Mês inteiro projetado no dia 1 (mes1 = 'AAAA-MM-01'), com o realizado de cada dia
-function prjMesNoDia1(porUn,mes1){
-  return projecaoMes(prjCorta(porUn,mes1),mes1).map(p=>{
+function prjMesNoDia1(porUn,mes1,memo){
+  return projecaoMes(prjCorta(porUn,mes1),mes1,prjAjustes(porUn,mes1,memo)).map(p=>{
     const pd=porUn[p.un]||{},fech=new Set(FECHAMENTOS[p.un]||[]);
-    return{un:p.un,historico:prjTemHistorico(pd,mes1),projecao:p.projecao,
-      dias:p.restantes.map(x=>({data:x.data,w:x.w,proj:x.valor,real:pd[x.data]||0,fechada:fech.has(x.data)}))};
+    return{un:p.un,historico:prjTemHistorico(pd,mes1),projecao:p.projecao,projecaoSemAjuste:p.projecaoSemAjuste,ajuste:p.ajuste,
+      dias:p.restantes.map(x=>({data:x.data,w:x.w,proj:x.valor,projSem:x.valorBase,real:pd[x.data]||0,fechada:fech.has(x.data)}))};
   });
 }
 // Dados da seção: mês atual + últimos 6 meses fechados, por loja
-function prjPxRDados(porUn,hoje){
+function prjPxRDados(porUn,hoje,memo){
   const [y,m]=hoje.split('-').map(Number);
-  const atual=prjMesNoDia1(porUn,ds(new Date(y,m-1,1)));
+  const atual=prjMesNoDia1(porUn,ds(new Date(y,m-1,1)),memo);
   const passados=[];
   for(let k=6;k>=1;k--){
     const mes1=ds(new Date(y,m-1-k,1));
-    passados.push({mes1,lojas:prjMesNoDia1(porUn,mes1).map(L=>({un:L.un,historico:L.historico,proj:L.projecao,real:L.dias.reduce((s,d)=>s+d.real,0)}))});
+    passados.push({mes1,lojas:prjMesNoDia1(porUn,mes1,memo).map(L=>({un:L.un,historico:L.historico,proj:L.projecao,projSem:L.projecaoSemAjuste,ajuste:L.ajuste,real:L.dias.reduce((s,d)=>s+d.real,0)}))});
   }
   return{hoje,atual,passados};
 }
@@ -3588,8 +3640,8 @@ function renderPxR(){
   }).join('');
   // Parte 2: últimos 6 meses fechados
   const meses=passados.map(P=>{
-    if(total){const ok=P.lojas.every(L=>L.historico);return{mes1:P.mes1,historico:ok,proj:P.lojas.reduce((s,L)=>s+L.proj,0),real:P.lojas.reduce((s,L)=>s+L.real,0)};}
-    const L=P.lojas.find(x=>x.un===loja.un);return{mes1:P.mes1,historico:L.historico,proj:L.proj,real:L.real};
+    if(total){const ok=P.lojas.every(L=>L.historico),pj=P.lojas.reduce((s,L)=>s+L.proj,0),ps=P.lojas.reduce((s,L)=>s+L.projSem,0);return{mes1:P.mes1,historico:ok,proj:pj,real:P.lojas.reduce((s,L)=>s+L.real,0),aj:ps?pj/ps-1:0};}
+    const L=P.lojas.find(x=>x.un===loja.un);return{mes1:P.mes1,historico:L.historico,proj:L.proj,real:L.real,aj:L.ajuste.ajuste};
   });
   const comHist=meses.filter(x=>x.historico&&x.proj>0);
   const pcts=comHist.map(x=>pct(x.real,x.proj));
@@ -3598,24 +3650,25 @@ function renderPxR(){
   const tendTxt=tend===null?'Sem meses com histórico para calcular.':Math.abs(tend)<0.5?'Costuma fechar em linha com a projeção.':
     'Costuma fechar '+Math.abs(tend).toFixed(1).replace('.',',')+'% '+(tend>0?'acima':'abaixo')+' da projeção.';
   const linhasMes=meses.map(x=>'<tr><td>'+mesNome(x.mes1)+'</td>'+(x.historico?
-    '<td style="text-align:right">'+fR0(x.proj)+'</td><td style="text-align:right">'+fR0(x.real)+'</td>'+difCel(x.real,x.proj):
-    '<td colspan="4" style="color:var(--txt3)">sem histórico'+(x.real?' · realizado '+fR0(x.real):'')+'</td>')+'</tr>').join('');
+    '<td style="text-align:right;color:var(--txt3)">'+fPct(x.aj*100)+'</td><td style="text-align:right">'+fR0(x.proj)+'</td><td style="text-align:right">'+fR0(x.real)+'</td>'+difCel(x.real,x.proj):
+    '<td colspan="5" style="color:var(--txt3)">sem histórico'+(x.real?' · realizado '+fR0(x.real):'')+'</td>')+'</tr>').join('');
   el.innerHTML=
     '<div class="card" style="margin:14px 0">'+
       '<div class="card-hdr" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><div class="card-ttl">Projetado x Realizado</div>'+
-      '<div class="card-sub">Projetado = projeção feita no dia 1 de cada mês, só com vendas anteriores a ele · verde: vendeu acima · vermelho: vendeu abaixo</div></div>'+seletor+'</div>'+
-      '<div style="font-size:13px;font-weight:700;color:var(--txt);margin:6px 0 10px">'+mesNome(mes1).replace(/^./,c=>c.toUpperCase())+' (mês atual)</div>'+
+      '<div class="card-sub">Projetado = projeção com ajuste de crescimento, feita no dia 1 de cada mês, só com vendas anteriores a ele · verde: vendeu acima · vermelho: vendeu abaixo</div></div>'+seletor+'</div>'+
+      '<div style="font-size:13px;font-weight:700;color:var(--txt);margin:6px 0 4px">'+mesNome(mes1).replace(/^./,c=>c.toUpperCase())+' (mês atual)</div>'+
+      '<div style="font-size:11px;color:var(--txt2);margin-bottom:10px">'+escH(total?atual.map(L=>L.un+': '+prjAjusteTxt(L.ajuste).replace(/^Inclui /,'')).join(' · '):prjAjusteTxt(loja.ajuste))+'</div>'+
       resumo+
       '<canvas id="prjChart" height="170"></canvas>'+
       '<div class="tw" style="margin-top:14px"><table><thead><tr><th>Data</th><th>Dia</th><th style="text-align:right">Projetado</th><th style="text-align:right">Realizado</th><th style="text-align:right">Diferença</th><th style="text-align:right">%</th></tr></thead><tbody>'+linhasDia+'</tbody></table></div>'+
     '</div>'+
     '<div class="card">'+
-      '<div class="card-hdr"><div><div class="card-ttl">Últimos 6 meses fechados</div><div class="card-sub">Meses passados foram recalculados com a regra atual.'+(total?' No Total entram só meses em que as '+uns.length+' lojas têm histórico.':'')+'</div></div></div>'+
+      '<div class="card-hdr"><div><div class="card-ttl">Últimos 6 meses fechados</div><div class="card-sub">Meses passados foram recalculados com a regra atual (com ajuste de crescimento).'+(total?' No Total entram só meses em que as '+uns.length+' lojas têm histórico.':'')+'</div></div></div>'+
       '<div class="metrics" style="grid-template-columns:repeat(2,1fr);margin-bottom:14px">'+
         '<div class="mc teal"><div class="mc-lbl">Margem de erro média</div><div class="mc-val">'+(margem===null?'—':margem.toFixed(1).replace('.',',')+'%')+'</div><div class="mc-comp"><span class="mc-ct">média das diferenças %, sem o sinal · '+comHist.length+' '+(comHist.length===1?'mês':'meses')+'</span></div></div>'+
         '<div class="mc '+(tend===null||Math.abs(tend)<0.5?'teal':tend>0?'green':'red')+'"><div class="mc-lbl">Tendência</div><div class="mc-val">'+(tend===null?'—':fPct(tend))+'</div><div class="mc-comp"><span class="mc-ct">'+tendTxt+'</span></div></div>'+
       '</div>'+
-      '<div class="tw"><table><thead><tr><th>Mês</th><th style="text-align:right">Projetado no dia 1</th><th style="text-align:right">Realizado</th><th style="text-align:right">Diferença</th><th style="text-align:right">%</th></tr></thead><tbody>'+linhasMes+'</tbody></table></div>'+
+      '<div class="tw"><table><thead><tr><th>Mês</th><th style="text-align:right">Ajuste</th><th style="text-align:right">Projetado no dia 1</th><th style="text-align:right">Realizado</th><th style="text-align:right">Diferença</th><th style="text-align:right">%</th></tr></thead><tbody>'+linhasMes+'</tbody></table></div>'+
     '</div>';
   // Gráfico: barras = realizado (até ontem), linha = projetado (mês inteiro)
   dC('prjChart');
